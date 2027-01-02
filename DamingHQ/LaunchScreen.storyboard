@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="22155" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <deployment identifier="iOS"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="22155"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="EHf-IW-A2E">
+            <objects>
+                <viewController id="01J-lp-oVM" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                        <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="group2-vertical.jpg" translatesAutoresizingMaskIntoConstraints="NO" id="HQi-mg-001">
+                                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                            </imageView>
+                            <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="HQd-ar-001">
+                                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                                <color key="backgroundColor" red="0.0" green="0.0" blue="0.0" alpha="0.25" colorSpace="custom" customColorSpace="sRGB"/>
+                            </view>
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="group2-vertical.jpg" translatesAutoresizingMaskIntoConstraints="NO" id="HQi-mg-002">
+                                <rect key="frame" x="0.0" y="76" width="393" height="699"/>
+                            </imageView>
+                            <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="HQb-an-001">
+                                <rect key="frame" x="0.0" y="672" width="393" height="180"/>
+                                <color key="backgroundColor" red="0.0" green="0.0" blue="0.0" alpha="0.35" colorSpace="custom" customColorSpace="sRGB"/>
+                            </view>
+                            <label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="大明总部" textAlignment="center" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="HQl-ab-001">
+                                <rect key="frame" x="97" y="726" width="200" height="41"/>
+                                <fontDescription key="fontDescription" type="system" weight="bold" pointSize="34"/>
+                                <color key="textColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                                <nil key="highlightedColor"/>
+                            </label>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
+                        <color key="backgroundColor" red="0.024" green="0.051" blue="0.133" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="HQi-mg-001" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="HQc-01-001"/>
+                            <constraint firstItem="HQi-mg-001" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="HQc-02-001"/>
+                            <constraint firstItem="HQi-mg-001" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="HQc-03-001"/>
+                            <constraint firstItem="HQi-mg-001" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="HQc-04-001"/>
+                            <constraint firstItem="HQd-ar-001" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="HQc-11-001"/>
+                            <constraint firstItem="HQd-ar-001" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="HQc-12-001"/>
+                            <constraint firstItem="HQd-ar-001" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="HQc-13-001"/>
+                            <constraint firstItem="HQd-ar-001" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="HQc-14-001"/>
+                            <constraint firstItem="HQi-mg-002" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="HQc-15-001"/>
+                            <constraint firstItem="HQi-mg-002" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="HQc-16-001"/>
+                            <constraint firstItem="HQi-mg-002" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="HQc-17-001"/>
+                            <constraint firstItem="HQi-mg-002" firstAttribute="height" secondItem="HQi-mg-002" secondAttribute="width" multiplier="2048:1152" id="HQc-18-001"/>
+                            <constraint firstItem="HQb-an-001" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="HQc-05-001"/>
+                            <constraint firstItem="HQb-an-001" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="HQc-06-001"/>
+                            <constraint firstItem="HQb-an-001" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="HQc-07-001"/>
+                            <constraint firstItem="HQb-an-001" firstAttribute="height" constant="180" id="HQc-08-001"/>
+                            <constraint firstItem="HQl-ab-001" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="HQc-09-001"/>
+                            <constraint firstItem="6Tk-OE-BBY" firstAttribute="bottom" secondItem="HQl-ab-001" secondAttribute="bottom" constant="90" id="HQc-10-001"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+            <point key="canvasLocation" x="53" y="375"/>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="group2-vertical.jpg" width="1152" height="2048"/>
+    </resources>
+</document>

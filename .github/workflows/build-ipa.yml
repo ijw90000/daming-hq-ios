@@ -1,0 +1,26 @@
+name: build-unsigned-ipa
+on:
+  workflow_dispatch:
+  push:
+    paths-ignore: ["dist/**", "**.md"]
+concurrency:
+  group: build-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned app
+        run: |
+          xcodebuild -project DamingHQ.xcodeproj -scheme DamingHQ -configuration Release -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        run: |
+          APP=$(find build -name "DamingHQ.app" -type d | head -1)
+          test -n "$APP" || { echo "DamingHQ.app not found"; exit 1; }
+          mkdir -p Payload && cp -R "$APP" Payload/
+          zip -qry DamingHQ-unsigned.ipa Payload
+          ls -lh DamingHQ-unsigned.ipa && shasum -a 256 DamingHQ-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with: {name: DamingHQ-unsigned-ipa, path: DamingHQ-unsigned.ipa}

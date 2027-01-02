@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "updated": "2026-11-05",
+  "note": "大明快译 CLB 4 检查点题库：助手自编练习题，非官方真题；分数为粗略估算。",
+  "checkpoints": [
+    {
+      "id": 1,
+      "title": "检查点 1 · 地基",
+      "unlockWeek": 4,
+      "scope": "阶段 1：Ogden 850 核心词 + 基础语法 + 工地日常场景",
+      "sections": {
+        "listening": {
+          "intro": "听力共 2 段录音文本，由 App 机器朗读（练习题，语音为机器朗读），每段可重播。每题选一个最佳答案。",
+          "items": [
+            {
+              "script": "A: Good morning, Tom. The truck is here. B: Good morning. What is on the truck? A: Twenty bags of cement and ten boxes of nails. B: OK. Put the cement in Warehouse Two, please. A: And the nails? B: The nails go to Warehouse One.",
+              "questions": [
+                { "q": "What is on the truck?", "options": ["Cement and nails", "Cement and sand", "Tools and nails"], "answer": 0 },
+                { "q": "How many bags of cement are there?", "options": ["Ten", "Twenty", "Twelve"], "answer": 1 },
+                { "q": "Where do the nails go?", "options": ["Warehouse Two", "Warehouse One", "On the truck"], "answer": 1 }
+              ]
+            },
+            {
+              "script": "Attention, please. Tomorrow morning, work starts at seven o'clock, not six. The safety meeting is at half past seven in the office. Please wear your safety shoes and helmet. Thank you.",
+              "questions": [
+                { "q": "When does work start tomorrow?", "options": ["Six o'clock", "Seven o'clock", "Half past seven"], "answer": 1 },
+                { "q": "Where is the safety meeting?", "options": ["In the warehouse", "In the office", "Outside"], "answer": 1 },
+                { "q": "What must workers wear?", "options": ["Gloves only", "Safety shoes and a helmet", "A new uniform"], "answer": 1 },
+                { "q": "The safety meeting is at ____.", "options": ["7:30", "6:30", "7:00"], "answer": 0 }
+              ]
+            }
+          ]
+        },
+        "reading": {
+          "intro": "阅读下面这张送货单，回答问题。判断题选 True 或 False。",
+          "passageTitle": "DELIVERY NOTE",
+          "passage": "Leon Hardware, Wewak\nDate: 3 November 2026\nTo: CRCEG-COVEC JV, Boram Airport Project\nItems:\n1) Roofing iron, 2.4 m — 50 sheets\n2) Cement, 40 kg bags — 100 bags\n3) Diesel — for the site tank (separate record)\nNote: The roofing iron has some small scratches. Please check all items before you sign. If an item is not right, write it on this note and call us the same day.\nDriver: John",
+          "questions": [
+            { "q": "How many sheets of roofing iron are there?", "options": ["40", "50", "100"], "answer": 1 },
+            { "q": "How heavy is one bag of cement?", "options": ["40 kg", "50 kg", "25 kg"], "answer": 0 },
+            { "q": "Where is Leon Hardware?", "options": ["In Lae", "In Wewak", "In Port Moresby"], "answer": 1 },
+            { "q": "What should you do before you sign?", "options": ["Pay the driver", "Check all items", "Call the office next week"], "answer": 1 },
+            { "q": "True or False: The roofing iron is perfect, with no problems.", "options": ["True", "False"], "answer": 1 },
+            { "q": "True or False: If an item is wrong, you must write it on the note.", "options": ["True", "False"], "answer": 0 },
+            { "q": "Who is the driver?", "options": ["John", "Peter", "Tom"], "answer": 0 }
+          ]
+        },
+        "writing": {
+          "prompt": "你的主管 Mr. Wang 问起昨天到的水泥。请给他写一封英文邮件：昨天收到 100 袋水泥，其中 5 袋破了；好的水泥已经放进 2 号仓；破的水泥单独放、你会先用它们。写 80-100 个英文词，要有问候和结尾。",
+          "minWords": 80,
+          "maxWords": 100,
+          "points": ["问候（Dear Mr. Wang）", "数量说清：100 袋到、5 袋破、95 袋好", "好的放 2 号仓、破的单独放并先用", "礼貌结尾"]
+        },
+        "speaking": {
+          "intro": "口语共 4 题。看题后点「读题」可听一遍；准备好后可点录音自己练（录音只存在本机）。录完后在成绩单里标记即可。",
+          "questions": [
+            { "q": "Please tell me about yourself. Where are you from, and what is your job?", "hint": "My name is... I come from... I work as a warehouse keeper at..." },
+            { "q": "What do you do at work every day?", "hint": "Every day I receive goods, check delivery notes, and put things in the warehouse..." },
+            { "q": "What do you usually do after work?", "hint": "After work I cook dinner, study English, and talk with my family..." },
+            { "q": "Why are you learning English?", "hint": "I am learning English because I want to work in a developed country one day..." }
+          ]
+        }
+      }
+    }
+  ]
+}

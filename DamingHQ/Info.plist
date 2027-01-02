@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key><string>大明总部</string>
+	<key>CFBundleName</key><string>DamingHQ</string>
+	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleShortVersionString</key><string>1.11.0</string>
+	<key>CFBundleVersion</key><string>217</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleIcons</key>
+	<dict><key>CFBundlePrimaryIcon</key><dict>
+		<key>CFBundleIconFiles</key><array><string>AppIcon</string></array>
+		<key>CFBundleIconName</key><string>AppIcon</string>
+	</dict></dict>
+	<key>LSRequiresIPhoneOS</key><true/>
+	<key>UIApplicationSceneManifest</key>
+	<dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+	<key>UILaunchStoryboardName</key><string>LaunchScreen</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>gs.vi.daminghq</string>
+		<key>CFBundleURLSchemes</key><array><string>daminghq</string></array>
+	</dict></array>
+	<key>NSFaceIDUsageDescription</key><string>大明总部解锁验证</string>
+	<key>NSCameraUsageDescription</key><string>统一扫码与拍照录票</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>选择自定义空间 logo、借条与人情凭证照片</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array><string>altstore</string><string>sidestore</string></array>
+	<key>NSMicrophoneUsageDescription</key><string>Ai伴侣实时语音通话、快译语音输入与 CLB 4 口语录音自练、小账本语音记账</string>
+	<key>NSSpeechRecognitionUsageDescription</key><string>快译语音识别输入、小账本语音记账识别金额与分类</string>
+	<key>UIBackgroundModes</key>
+	<array><string>audio</string></array>
+	<key>NSLocalNetworkUsageDescription</key><string>连接局域网 NAS 查看服务状态</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInMedia</key><true/>
+		<key>NSAllowsLocalNetworking</key><true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>cj.lziapi.com</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/><key>NSIncludesSubdomains</key><true/></dict>
+			<key>cj.ffzyapi.com</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/><key>NSIncludesSubdomains</key><true/></dict>
+		</dict>
+	</dict>
+</dict>
+</plist>
