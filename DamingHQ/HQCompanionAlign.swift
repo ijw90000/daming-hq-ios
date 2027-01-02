@@ -470,8 +470,13 @@ final class HQBLStore: ObservableObject {
     if checkingUpdate { return }
     checkingUpdate = true; updateMsg = "正在检查…"
     defer { checkingUpdate = false }
-    guard let u = URL(string: api.clientBase + "/app.js"),
-          let (data, resp) = try? await URLSession.shared.data(from: u),
+    guard let u = URL(string: api.clientBase + "/app.js") else {
+      updateMsg = "检查失败，更新地址无效。"; return
+    }
+    var req = URLRequest(url: u)
+    req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    req.timeoutInterval = 10
+    guard let (data, resp) = try? await URLSession.shared.data(for: req),
           (resp as? HTTPURLResponse)?.statusCode == 200,
           let js = String(data: data, encoding: .utf8) else {
       updateMsg = "检查失败，网络可能不太好，稍后再试。"
@@ -484,12 +489,13 @@ final class HQBLStore: ObservableObject {
       if let m = re.firstMatch(in: js, range: range), m.numberOfRanges > 1,
          let r = Range(m.range(at: 1), in: js) { found = "v" + String(js[r]) }
     }
+    // 统一口径 HQUpdate.compare：远端更旧不误报新版（旧版只要不等就报发现新版本）
     if found.isEmpty {
       updateMsg = "当前版本 \(HQ_BL_ALIGN_VERSION)，暂时查不到更新信息。"
-    } else if found == HQ_BL_ALIGN_VERSION {
-      updateMsg = "已是最新版本 \(HQ_BL_ALIGN_VERSION)。"
-    } else {
+    } else if HQUpdate.compare(found, HQ_BL_ALIGN_VERSION) > 0 {
       updateMsg = "发现新版本 \(found)（当前 \(HQ_BL_ALIGN_VERSION)），更新总部 App 后即可用上。"
+    } else {
+      updateMsg = "已是最新版本 \(HQ_BL_ALIGN_VERSION)。"
     }
   }
 

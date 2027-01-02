@@ -439,14 +439,34 @@ struct HQUpdateInfo: Codable {
 enum HQUpdate {
   static let manifest = "https://raw.githubusercontent.com/ijw90000/daming-hq-ios/main/version.json"
   static let ipa = "https://raw.githubusercontent.com/ijw90000/daming-hq-ios/main/dist/DamingHQ-unsigned.ipa"
-  static func newer(_ remote: String, than local: String) -> Bool {
-    let r = remote.split(separator: ".").map { Int($0) ?? 0 }
-    let l = local.split(separator: ".").map { Int($0) ?? 0 }
+  /// 版本号统一比较口径（全 App 共用）：容忍 v 前缀/空格，逐段数值比，
+  /// 缺段按 0；返回 1=remote 更新 / 0=相同 / -1=remote 更旧。
+  /// 各模块查更新一律走这里，禁止再用字符串相等/不等判新版
+  /// （远端更旧会被误报「发现新版本」、v 前缀差异会误判）。
+  static func compare(_ remote: String, _ local: String) -> Int {
+    func parts(_ v: String) -> [Int] {
+      v.trimmingCharacters(in: .whitespaces)
+        .drop(while: { $0 == "v" || $0 == "V" })
+        .split(separator: ".").map { Int($0.filter { $0.isNumber }) ?? 0 }
+    }
+    let r = parts(remote), l = parts(local)
     for i in 0..<max(r.count, l.count) {
       let a = i < r.count ? r[i] : 0, b = i < l.count ? l[i] : 0
-      if a != b { return a > b }
+      if a != b { return a > b ? 1 : -1 }
     }
-    return false
+    return 0
+  }
+  static func newer(_ remote: String, than local: String) -> Bool {
+    compare(remote, local) > 0
+  }
+  /// 本机 build 号（与 version.json 的 build 同口径；同版本号热修靠它判新）
+  static let localBuild = 218
+  /// 清单是否比本机新：先比版本号，相同再比 build（清单没填 build 按不新处理，
+  /// 不拿缺失字段误报更新）。旧口径只比版本号，同版 build+1 永远报「已是最新」。
+  static func isNewer(_ info: HQUpdateInfo) -> Bool {
+    let c = compare(info.version, HQ_VERSION)
+    if c != 0 { return c > 0 }
+    return (info.build ?? 0) > localBuild
   }
   static func fetch() async throws -> HQUpdateInfo {
     var req = URLRequest(url: URL(string: manifest + "?t=\(Int(Date().timeIntervalSince1970))")!)
@@ -457,7 +477,9 @@ enum HQUpdate {
     let info = try JSONDecoder().decode(HQUpdateInfo.self, from: data)
     // 清单校验演练：版本格式/IPA 直链/说明缺一不可，坏清单明示失败不误导更新
     guard info.version.range(of: "^[0-9]+(\\.[0-9]+)+$", options: .regularExpression) != nil,
-          validIpa(info.ipaUrl), !info.notes.isEmpty else {
+          validIpa(info.ipaUrl), !info.notes.isEmpty,
+          (info.build ?? 0) >= 0,
+          info.prevIpaUrl.map({ validIpa($0) }) ?? true else {
       throw NSError(domain: "HQUpdate", code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "更新清单校验不合格"])
     }
@@ -500,7 +522,7 @@ struct HQUpdateCard: View {
   @State private var showSheet = false
   @State private var jumpMsg = ""
   @State private var copied = false
-  var hasNew: Bool { info.map { HQUpdate.newer($0.version, than: HQ_VERSION) } ?? false }
+  var hasNew: Bool { info.map { HQUpdate.isNewer($0) } ?? false }
   var ipaLink: String {
     if let u = info?.ipaUrl, HQUpdate.validIpa(u) { return u }
     return HQUpdate.ipa
@@ -573,7 +595,7 @@ struct HQUpdateCard: View {
     do {
       let i = try await HQUpdate.fetch()
       info = i
-      if HQUpdate.newer(i.version, than: HQ_VERSION) {
+      if HQUpdate.isNewer(i) {
         if manual { showSheet = true }
       } else {
         msg = "已是最新版 v" + HQ_VERSION

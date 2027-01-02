@@ -197,8 +197,12 @@ struct HQDramaPage: View {
           i += 1
         } while FileManager.default.fileExists(atPath: dst.path)
       }
-      do { try FileManager.default.copyItem(at: src, to: dst); ok += 1 }
-      catch { fail += 1 }
+      do {
+        try FileManager.default.copyItem(at: src, to: dst)
+        let size = (try? FileManager.default.attributesOfItem(atPath: dst.path))?[.size] as? Int ?? 0
+        if size > 0 { ok += 1 }
+        else { try? FileManager.default.removeItem(at: dst); fail += 1 }
+      } catch { fail += 1 }
     }
     DispatchQueue.main.async {
       note = fail == 0 ? "已导入 \(ok) 个视频到个人片库" : "导入成功 \(ok) 个，失败 \(fail) 个"
@@ -294,6 +298,10 @@ struct HQDramaPage: View {
               Image(systemName: "arrow.up.right.square").foregroundColor(HQ_ACCENT)
             })
           }.buttonStyle(.plain)
+          .contextMenu {
+            Button("复制链接") { UIPasteboard.general.string = item.2 }
+            Button("复制名称") { UIPasteboard.general.string = item.0 }
+          }
         }
         hqdCard(hqdSub("想离线看自己存的视频：切到“个人片库”导入本机文件即可，那是你自己的文件，本机播放。"))
       }
@@ -676,8 +684,12 @@ struct HQFenShenPage: View {
   private func loadVersion() async {
     guard let url = URL(string: "https://fs.vi.gs/daming-fenshen/version.json") else { return }
     do {
-      let (data, _) = try await URLSession.shared.data(from: url)
-      guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+      var req = URLRequest(url: url)
+      req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+      req.timeoutInterval = 10
+      let (data, resp) = try await URLSession.shared.data(for: req)
+      guard (resp as? HTTPURLResponse)?.statusCode == 200,
+            let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
         versionLine = "版本信息解析失败"; return
       }
       let name = o["versionName"] as? String ?? (o["version"] as? String ?? "?")
@@ -718,6 +730,8 @@ struct HQFenShenPage: View {
                 if let u = URL(string: apkURL), u.scheme == "https",
                    let h = u.host?.lowercased(), h == "vi.gs" || h.hasSuffix(".vi.gs") {
                   openURL(u)
+                } else {
+                  versionLine = "安卓下载地址不在自家域名内，已拦截不打开：\(apkURL)"
                 }
               }
             }
@@ -758,8 +772,8 @@ struct HQRemoteHandPage: View {
         hqdCard(VStack(alignment: .leading, spacing: 8) {
           hqdTitle("沐葵遥控手（iOS 说明）")
           hqdSub("实话说：遥控手靠安卓无障碍服务点按/填字（鲸探账号切换等），iPhone 没有这个能力，总部 iOS 版做不了原生自动切号，也不能遥控安卓机。切号在 iOS 走总部「Muse切号」隔离槽位手动切换。")
-          hqdSub("安卓端现行 v0.8（源码已入私有仓）：白名单客户端可编辑、通用 type_text（仅白名单 App 聚焦框，敏感框拒绝）。type_text 是否已部署到线上中继，需管理员指令实测才能确认，本面板不凭探活下结论。")
-          hqdSub("坐标口径：指令用安卓机原图坐标；切换脚本里退出登录点位 y=1802 尚未按 2000 高机型同步校准，属安卓脚本待校准项，iOS 侧无坐标可改。")
+          hqdSub("安卓端现行 v0.8（源码已入私有仓）：白名单客户端可编辑、通用 type_text（仅白名单 App 聚焦框，敏感框拒绝）。type_text 已部署线上中继（2027-01-02 管理员探针实测：假设备返回 device not claimed，类型已被接受；此前线上旧版返回 bad type，已部署 v0.8 worker 修复）。")
+          hqdSub("坐标口径：指令用安卓机原图坐标；切换脚本按华为 P50 Pro 原图 1228x2700 实测校准，退出登录点位 y=1802；全仓无 2000 高口径出处，换机型须按新机原图重校，iOS 侧无坐标可改。")
           hqdSub("备注口径：账号只回报备注名+尾号，密码只存安卓机本机，不进总部、不进聊天。")
         })
         hqdCard(VStack(alignment: .leading, spacing: 8) {

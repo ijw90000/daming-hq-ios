@@ -188,7 +188,7 @@ struct KYUpdateView: View {
   @State private var jumpMsg = ""
   @State private var copied = false
   @State private var androidNote = ""
-  var hasNew: Bool { info.map { HQUpdate.newer($0.version, than: HQ_VERSION) } ?? false }
+  var hasNew: Bool { info.map { HQUpdate.isNewer($0) } ?? false }
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
@@ -259,7 +259,7 @@ struct KYUpdateView: View {
     do {
       let i = try await HQUpdate.fetch()
       info = i
-      if !HQUpdate.newer(i.version, than: HQ_VERSION) {
+      if !HQUpdate.isNewer(i) {
         msg = "已是最新版：大明总部 iOS v\(HQ_VERSION)（快译模块 v\(KY.moduleVersion)）"
       } else { msg = "" }
     } catch {
@@ -267,11 +267,17 @@ struct KYUpdateView: View {
     }
   }
   func checkAndroid() async {
-    if let url = URL(string: "https://fy.vi.gs/version.json"),
-       let (d, _) = try? await URLSession.shared.data(from: url),
+    var req = URLRequest(url: URL(string: "https://fy.vi.gs/version.json")!)
+    req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    req.timeoutInterval = 10
+    if let (d, resp) = try? await URLSession.shared.data(for: req),
+       (resp as? HTTPURLResponse)?.statusCode == 200,
        let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-       let v = obj["versionName"] as? String {
-      androidNote = "安卓最新 v\(v)；iOS 内嵌模块对齐 v\(KY.moduleVersion)，随大明总部 iOS v\(HQ_VERSION) 升版。"
+       let v = (obj["versionName"] as? String) ?? (obj["version"] as? String),
+       !v.isEmpty {
+      androidNote = HQUpdate.compare(v, KY.moduleVersion) > 0
+        ? "安卓已有新版 v\(v)；iOS 内嵌模块对齐 v\(KY.moduleVersion)，待随大明总部 iOS 升版跟进。"
+        : "已对齐安卓最新 v\(KY.moduleVersion)，随大明总部 iOS v\(HQ_VERSION) 升版。"
     } else {
       androidNote = "查不到安卓版本（离线）；iOS 当前大明总部 v\(HQ_VERSION)。"
     }

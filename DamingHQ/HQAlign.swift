@@ -1225,11 +1225,18 @@ struct HQProductsTab: View {
                            url: d.contains("://") ? d : "https://" + d, note: ""))
         }
       }
-      Button("复制链接") {
-        UIPasteboard.general.string = !releaseOf(p).isEmpty ? releaseOf(p)
-          : ((p.domain?.contains(".") ?? false) ? "https://" + (p.domain ?? "") : p.slug)
-      }
+      Button("复制链接") { UIPasteboard.general.string = productLink(p) }
+      Button("复制名称") { UIPasteboard.general.string = p.name }
     }
+  }
+  /// 复制链接统一口径：发布直达优先，其次域名（已带协议不重复拼 https://，
+  /// 旧版复制出 https://https://... 打不开），都没有才给 slug
+  func productLink(_ p: HQAlignProduct) -> String {
+    if !releaseOf(p).isEmpty { return releaseOf(p) }
+    if let d = p.domain, d.contains(".") {
+      return d.contains("://") ? d : "https://" + d
+    }
+    return p.slug
   }
   func productDetail(_ p: HQAlignProduct) -> some View {
     ScrollView {
@@ -1269,10 +1276,7 @@ struct HQProductsTab: View {
             if favs.contains(p.slug) { favs.removeAll { $0 == p.slug } } else { favs.append(p.slug) }
             UserDefaults.standard.set(favs, forKey: "hq-align-favs")
           }
-          Button("复制链接") {
-            UIPasteboard.general.string = !releaseOf(p).isEmpty ? releaseOf(p)
-              : ((p.domain?.contains(".") ?? false) ? "https://" + (p.domain ?? "") : p.slug)
-          }
+          Button("复制链接") { UIPasteboard.general.string = productLink(p) }
         }.font(.system(size: 15 * HQ_FS(), weight: .semibold))
         Divider()
         Text("版本署名").font(.system(size: 17 * HQ_FS(), weight: .bold))

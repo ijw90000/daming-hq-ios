@@ -231,7 +231,7 @@ struct MXMoreView: View {
         } label: {
           Text("导出加密备份").mxYellowLabel()
         }.buttonStyle(.plain)
-        if let url = exportURL, FileManager.default.fileExists(atPath: url.path) {
+        if let url = exportURL, DMExport.fileOK(url) {
           ShareLink(item: url) { Text("分享加密备份文件（\(url.lastPathComponent)）") }
             .foregroundColor(MXTheme.gold)
         }

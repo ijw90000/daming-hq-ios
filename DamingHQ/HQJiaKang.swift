@@ -2924,6 +2924,8 @@ struct HQJiaKangPage: View {
 
   // MARK: 报告生成 / 打印 / PDF
   private func generateReport() {
+    // 先作废上一份报告文件状态：本次生成失败时不拿旧成员/旧周期报告冒充新报告导出
+    reportFilesOK = false
     // 防错位：生成对象必须与页面所选一致；所选已不在成员表才回落并同步回页面状态
     guard let m = members.first(where: { hqnStr($0, "id") == rptMemberId })
       ?? currentMember else {
@@ -3134,12 +3136,16 @@ struct HQJiaKangPage: View {
     guard let url = URL(string: "https://jk.vi.gs/App/version.json") else { return }
     do {
       var req = URLRequest(url: url)
+      req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
       req.timeoutInterval = 8
-      let (data, _) = try await URLSession.shared.data(for: req)
-      guard let obj = try? JSONSerialization.jsonObject(with: data),
+      let (data, resp) = try await URLSession.shared.data(for: req)
+      guard (resp as? HTTPURLResponse)?.statusCode == 200,
+            let obj = try? JSONSerialization.jsonObject(with: data),
             let root = obj as? [String: Any] else { throw URLError(.badServerResponse) }
       let remote = hqnStr(root, "version")
       let remoteCode = Int(hqnNum(root, "versionCode"))
+      // 清单缺版本号/versionCode 不报「已是最新」假成功，按检查失败处理
+      guard remoteCode > 0, !remote.isEmpty else { throw URLError(.badServerResponse) }
       if remoteCode > JK_VERSION_CODE {
         updateMsg = "发现新版本 v\(remote)，请更新总部 App 或用网页版"
         if !silent { msg = updateMsg }
@@ -3447,10 +3453,21 @@ struct HQJiaKangPage: View {
 
 struct JKWebPreview: UIViewRepresentable {
   let html: String
-  final class Coordinator { var lastHTML = "" }
+  // 本地报告预览：禁 JS、禁一切外跳（旧版无代理，报告内链接可把预览带去外站）
+  final class Coordinator: NSObject, WKNavigationDelegate {
+    var lastHTML = ""
+    func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+      let scheme = action.request.url?.scheme ?? ""
+      decisionHandler(scheme == "about" || scheme == "data" ? .allow : .cancel)
+    }
+  }
   func makeCoordinator() -> Coordinator { Coordinator() }
   func makeUIView(context: Context) -> WKWebView {
-    let web = WKWebView()
+    let cfg = WKWebViewConfiguration()
+    cfg.defaultWebpagePreferences.allowsContentJavaScript = false
+    let web = WKWebView(frame: .zero, configuration: cfg)
+    web.navigationDelegate = context.coordinator
     web.isOpaque = false
     web.backgroundColor = .white
     return web

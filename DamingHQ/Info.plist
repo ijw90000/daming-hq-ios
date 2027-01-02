@@ -6,8 +6,8 @@
 	<key>CFBundleName</key><string>DamingHQ</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-	<key>CFBundleShortVersionString</key><string>1.11.0</string>
-	<key>CFBundleVersion</key><string>217</string>
+	<key>CFBundleShortVersionString</key><string>1.11.1</string>
+	<key>CFBundleVersion</key><string>218</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleIcons</key>
 	<dict><key>CFBundlePrimaryIcon</key><dict>

@@ -220,6 +220,12 @@ enum YYDownloads {
     if let h = resp as? HTTPURLResponse, h.statusCode >= 400 {
       throw URLError(.badServerResponse)
     }
+    // 200 回 HTML 错误页/空文件不冒充下载成功（旧版照单落盘成 .mp4 打不开）
+    let mime = (resp.mimeType ?? "").lowercased()
+    let size = (try? FileManager.default.attributesOfItem(atPath: tmp.path))?[.size] as? Int ?? 0
+    guard size > 0, !mime.hasPrefix("text/html") else {
+      throw URLError(.cannotDecodeContentData)
+    }
     try? FileManager.default.removeItem(at: dest)
     try FileManager.default.moveItem(at: tmp, to: dest)
     return dest

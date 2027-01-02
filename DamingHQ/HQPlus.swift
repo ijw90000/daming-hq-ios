@@ -1249,8 +1249,14 @@ struct HQPlusCard: View {
 // MARK: - 真 xlsx 生成（与安卓手写 OOXML 同口径：ZIP store + inlineStr，数字列写数值）
 // sheets: [(表名, 行)]，首行表头。数字字符串（可解析且无前导零）写数值单元格，可直接求和筛选。
 func HQxlsxEscape(_ s: String) -> String {
-  s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-   .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+  // 去 XML 1.0 非法控制字符（备注混入 \u{0} 等会让整表打不开/要修复），
+  // 单元格封顶 32767 字（Excel 上限，超了整表损坏）
+  let clean = String(s.unicodeScalars.filter {
+    $0.value == 0x9 || $0.value == 0xA || $0.value == 0xD || $0.value >= 0x20
+  }.map(Character.init))
+  return String(clean.prefix(32767))
+    .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+    .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
 }
 func HQcrc32(_ data: Data) -> UInt32 {
   var table = [UInt32](repeating: 0, count: 256)
@@ -1306,7 +1312,7 @@ func HQxlsxData(sheets: [HQSheet]) -> Data {
   var wb = head + "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>"
   var usedNames = Set<String>()
   for (i, s) in sheets.enumerated() {
-    var nm = String(s.name.prefix(31))
+    var nm = String(s.name.prefix(31)).trimmingCharacters(in: CharacterSet(charactersIn: " '"))
     for ch in ["/", "\\", "?", "*", "[", "]", ":"] { nm = nm.replacingOccurrences(of: ch, with: "-") }
     if nm.trimmingCharacters(in: .whitespaces).isEmpty { nm = "Sheet\(i + 1)" }
     var uniq = nm; var k = 2

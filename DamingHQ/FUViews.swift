@@ -2130,7 +2130,8 @@ struct FUShareSheet: UIViewControllerRepresentable {
   func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
-// 邮件备份：系统邮件带附件发送（iOS 无安卓 SMTP 发件凭据，用本机邮件账号发）
+// 邮件备份：优先复用邮箱大师已存账号 SMTP/Resend 直发（凭据只存钥匙串，
+// 不另存一份）；无可用账号时回落系统邮件带附件发送。
 struct FUMailBackupItem: Identifiable {
   let id = UUID()
   var recipient: String
@@ -2180,13 +2181,12 @@ func FUnumStr(_ v: Double?) -> String {
 }
 
 func FUwriteTempFile(_ name: String, _ data: Data) -> FUShareItem? {
-  let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-  do {
-    try data.write(to: url, options: .atomic)
-    return FUShareItem(url: url)
-  } catch {
-    return nil
-  }
+  // 文件名净化防穿越（设备名/车牌拼进文件名）+ 写后校验大小，
+  // 空数据不生成 0 字节文件冒充导出成功
+  guard !data.isEmpty else { return nil }
+  let url = FileManager.default.temporaryDirectory
+    .appendingPathComponent(HQDownloadBridge.safeFilename(name, fallback: "fuel-export.bin"))
+  return DMExport.writeVerified(data, to: url) ? FUShareItem(url: url) : nil
 }
 
 func FUwriteCSVFile(_ name: String, _ lines: [String]) -> FUShareItem? {
@@ -2245,26 +2245,160 @@ func FUwriteXlsxFile(_ name: String, sheets: [(String, [[String]])]) -> FUShareI
                          sheets: [("用油明细", detail), ("设备汇总", summary)])
 }
 
-// 简单 A4 文本 PDF（iOS 版 A4 表导出；安卓为排版 PDF，内容口径一致）
+// A4 PDF 导出：表格排版（网格/表头跨页重复/合计行/页码/生成信息）。
+// 旧版是纯文本逐行 draw：长行超出页宽直接截断、列靠空格对齐必然错位、
+// 分表无合计、无页码。FUmakePDFFile 保留作通用文本版（自动换行不截断）。
 func FUmakePDFFile(_ name: String, title: String, lines: [String]) -> FUShareItem? {
   let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
   let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+  var pageNo = 0
   let data = renderer.pdfData { ctx in
-    var y: CGFloat = 40
-    ctx.beginPage()
+    let margin: CGFloat = 40
+    let width = pageRect.width - margin * 2
     let titleAttrs: [NSAttributedString.Key: Any] = [
       .font: UIFont.boldSystemFont(ofSize: 16), .foregroundColor: UIColor.black]
-    title.draw(at: CGPoint(x: 40, y: y), withAttributes: titleAttrs)
-    y += 30
     let attrs: [NSAttributedString.Key: Any] = [
       .font: UIFont.systemFont(ofSize: 10), .foregroundColor: UIColor.black]
-    for line in lines {
-      if y > 800 {
-        ctx.beginPage()
-        y = 40
+    let footAttrs: [NSAttributedString.Key: Any] = [
+      .font: UIFont.systemFont(ofSize: 8), .foregroundColor: UIColor.darkGray]
+    func newPage(first: Bool) -> CGFloat {
+      ctx.beginPage(); pageNo += 1
+      var y = margin
+      if first {
+        (title as NSString).draw(
+          in: CGRect(x: margin, y: y, width: width, height: 24),
+          withAttributes: titleAttrs)
+        y += 34
       }
-      (line as NSString).draw(at: CGPoint(x: 40, y: y), withAttributes: attrs)
-      y += 15
+      ("第 \(pageNo) 页" as NSString).draw(
+        at: CGPoint(x: pageRect.width / 2 - 20, y: pageRect.height - 28),
+        withAttributes: footAttrs)
+      return y
+    }
+    var y = newPage(first: true)
+    for line in lines {
+      if line == title { continue }  // 标题不重复印
+      let text = line.isEmpty ? " " : line
+      let h = (text as NSString).boundingRect(
+        with: CGSize(width: width, height: .greatestFiniteMagnitude),
+        options: [.usesLineFragmentOrigin], attributes: attrs, context: nil).height
+      if y + h > pageRect.height - 44 { y = newPage(first: false) }
+      (text as NSString).draw(
+        in: CGRect(x: margin, y: y, width: width, height: h),
+        withAttributes: attrs)
+      y += h + 4
+    }
+  }
+  return FUwriteTempFile(name, data)
+}
+
+struct FUPDFSection {
+  var heading: String
+  var headers: [String]
+  var rows: [[String]]
+  var widths: [CGFloat]  // 列宽占比（和不必为 1，按比例分）
+  var totalLabel: String? = nil
+  var totalValue: String? = nil
+  var totalColumn: Int = 0  // 合计值所在列下标
+}
+
+/// 表格 PDF：标题+副标题（范围/条数/生成时间）+ 多分表，表头跨页重复，
+/// 单元格自动换行不截断，行高随内容，页脚页码。
+func FUmakeTablePDFFile(_ name: String, title: String, subtitle: String,
+                        sections: [FUPDFSection]) -> FUShareItem? {
+  let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)  // A4
+  let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+  var pageNo = 0
+  let data = renderer.pdfData { ctx in
+    let margin: CGFloat = 36
+    let width = pageRect.width - margin * 2
+    let bottom = pageRect.height - 40
+    func attrs(_ size: CGFloat, bold: Bool = false) -> [NSAttributedString.Key: Any] {
+      [.font: bold ? UIFont.boldSystemFont(ofSize: size)
+                   : UIFont.systemFont(ofSize: size),
+       .foregroundColor: UIColor.black]
+    }
+    func textHeight(_ t: String, _ w: CGFloat, _ a: [NSAttributedString.Key: Any]) -> CGFloat {
+      max(13, ((t.isEmpty ? " " : t) as NSString).boundingRect(
+        with: CGSize(width: max(10, w - 8), height: .greatestFiniteMagnitude),
+        options: [.usesLineFragmentOrigin], attributes: a, context: nil).height + 6)
+    }
+    func drawCell(_ t: String, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat,
+                  a: [NSAttributedString.Key: Any], fill: UIColor? = nil) {
+      let rect = CGRect(x: x, y: y, width: w, height: h)
+      if let fill { fill.setFill(); UIRectFill(rect) }
+      UIColor.darkGray.setStroke()
+      let path = UIBezierPath(rect: rect); path.lineWidth = 0.5; path.stroke()
+      (t as NSString).draw(
+        in: rect.insetBy(dx: 4, dy: 3), withAttributes: a)
+    }
+    func newPage() -> CGFloat {
+      ctx.beginPage(); pageNo += 1
+      ("大明油管家 · 第 \(pageNo) 页" as NSString).draw(
+        at: CGPoint(x: margin, y: pageRect.height - 30),
+        withAttributes: attrs(8))
+      return margin
+    }
+    var y = newPage()
+    (title as NSString).draw(
+      in: CGRect(x: margin, y: y, width: width, height: 26),
+      withAttributes: attrs(17, bold: true))
+    y += 28
+    let subH = textHeight(subtitle, width, attrs(10))
+    (subtitle as NSString).draw(
+      in: CGRect(x: margin, y: y, width: width, height: subH),
+      withAttributes: attrs(10))
+    y += subH + 8
+    for sec in sections {
+      let totalW = max(1, sec.widths.reduce(0, +))
+      let colW = sec.widths.map { width * $0 / totalW }
+      func drawHeader() {
+        let h = zip(sec.headers, colW).map { textHeight($0.0, $0.1, attrs(10, bold: true)) }.max() ?? 18
+        var x = margin
+        for (i, head) in sec.headers.enumerated() {
+          drawCell(head, x: x, y: y, w: colW[i], h: h,
+                   a: attrs(10, bold: true), fill: UIColor(white: 0.92, alpha: 1))
+          x += colW[i]
+        }
+        y += h
+      }
+      // 分表标题（放不下整段表头就换页，不让标题孤悬页底）
+      if y + 70 > bottom { y = newPage() }
+      (sec.heading as NSString).draw(
+        in: CGRect(x: margin, y: y, width: width, height: 20),
+        withAttributes: attrs(13, bold: true))
+      y += 24
+      drawHeader()
+      if sec.rows.isEmpty {
+        let h: CGFloat = 20
+        if y + h > bottom { y = newPage(); drawHeader() }
+        drawCell("（本范围无记录）", x: margin, y: y, w: width, h: h, a: attrs(10))
+        y += h
+      }
+      for row in sec.rows {
+        let cells = (0..<sec.headers.count).map { $0 < row.count ? row[$0] : "" }
+        let h = zip(cells, colW).map { textHeight($0.0, $0.1, attrs(10)) }.max() ?? 18
+        if y + h > bottom { y = newPage(); drawHeader() }
+        var x = margin
+        for (i, cell) in cells.enumerated() {
+          drawCell(cell, x: x, y: y, w: colW[i], h: h, a: attrs(10))
+          x += colW[i]
+        }
+        y += h
+      }
+      if let label = sec.totalLabel, let value = sec.totalValue {
+        let h: CGFloat = 22
+        if y + h > bottom { y = newPage(); drawHeader() }
+        var x = margin
+        for i in sec.headers.indices {
+          let t = i == 0 ? label : (i == sec.totalColumn ? value : "")
+          drawCell(t, x: x, y: y, w: colW[i], h: h,
+                   a: attrs(10, bold: true), fill: UIColor(white: 0.95, alpha: 1))
+          x += colW[i]
+        }
+        y += h
+      }
+      y += 16
     }
   }
   return FUwriteTempFile(name, data)
@@ -2391,7 +2525,17 @@ struct FUSettingsView: View {
           }
         }
         FUPrimaryButton(title: "检查更新（随大明总部）") {
-          store.msg = "油管家随大明总部一起更新：请到总部「我的 / 检查更新」查看新版（当前内嵌油管家 v\(FUAPP_VERSION)）"
+          store.msg = "正在检查更新…"
+          Task {
+            do {
+              let info = try await HQUpdate.fetch()
+              store.msg = HQUpdate.isNewer(info)
+                ? "有新版大明总部 v\(info.version)，到总部设置页更新中心安装（当前内嵌油管家 v\(FUAPP_VERSION)，随总部升版）"
+                : "已是最新版：大明总部 iOS v\(HQ_VERSION)（内嵌油管家 v\(FUAPP_VERSION)）"
+            } catch {
+              store.msg = "检查更新失败：网络不通，稍后再点一次（当前内嵌油管家 v\(FUAPP_VERSION)，随大明总部 iOS v\(HQ_VERSION) 升版）"
+            }
+          }
         }
         FUMsgBar()
       }
@@ -2614,7 +2758,7 @@ struct FUSettingsView: View {
           }
         }
         FUSecondaryButton(title: "发件邮箱设置") {
-          store.msg = "iOS 版用本机系统邮件账号发送，不存 SMTP 发件凭据；在系统「设置-邮件」里添加发件账号即可"
+          store.msg = "直发复用邮箱大师里已存的发件账号（SMTP/Resend，凭据存钥匙串）；没存账号时用本机系统邮件账号发送，在系统「设置-邮件」里添加即可"
         }
         Text(mailBackupStatusText())
           .font(.system(size: 14 * theme.scale)).foregroundColor(theme.sub)
@@ -2676,6 +2820,13 @@ struct FUSettingsView: View {
                       lineWidth: selected ? 2 : 1))
           }
           .buttonStyle(.plain)
+          .contextMenu {
+            Button("复制设备名") { UIPasteboard.general.string = eq["name"]?.s ?? "" }
+            if !(eq["plate"]?.s ?? "").isEmpty {
+              Button("复制车牌") { UIPasteboard.general.string = eq["plate"]?.s ?? "" }
+            }
+            Button("复制设备信息") { UIPasteboard.general.string = FUequipTitle(eq) }
+          }
         }
         FUFieldLabel(text: "时间范围（单台设备 / A4 加油表共用）")
         Picker("时间范围", selection: $timeRange) {
@@ -2870,7 +3021,7 @@ struct FUSettingsView: View {
   func mailBackupStatusText() -> String {
     let last = mailBackupLastAt > 0
       ? FUdayString(Date(timeIntervalSince1970: mailBackupLastAt)) : "从未"
-    return "上次成功备份：\(last)；通道：系统邮件带附件（JSON 全量 + Excel 台账）。云端存档接口只认同步口令，iOS 不存该凭据，故走邮件发送，收件邮箱即云端存档。"
+    return "上次成功备份：\(last)；通道：邮箱大师账号 SMTP/Resend 直发优先，无可用账号回落系统邮件（附件 JSON 全量 + Excel 台账）。云端存档接口只认同步口令，iOS 不存该凭据，故走邮件发送，收件邮箱即云端存档。"
   }
   func appendMailLog(_ line: String) {
     let stamp = FUdayString(Date())
@@ -2888,12 +3039,56 @@ struct FUSettingsView: View {
     let summary = "大明油管家备份 \(day)\n剩余油量：\(FUfmtL(store.remaining)) L\n用油 \(store.usages.count) 笔 · 加油 \(store.refuels.count) 笔 · 校准 \(store.adjusts.count) 笔 · 设备 \(store.equipments.count) 台\n附件1：全量数据 JSON；附件2：Excel 燃油台账。"
     var attachments: [(data: Data, mime: String, name: String)] =
       [(json, "application/json", "大明油管家备份-\(day).json")]
-    if let xlsx = fullLedgerXlsxItem(), let data = try? Data(contentsOf: xlsx.url) {
+    if let xlsx = fullLedgerXlsxItem(), let data = try? Data(contentsOf: xlsx.url),
+       !data.isEmpty {
       attachments.append((data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                           "燃油台账-\(FUymdCompact(Date())).xlsx"))
     }
+    let recipient = backupEmail.trimmingCharacters(in: .whitespaces)
+    // SMTP/Resend 直发：复用邮箱大师账号。只在「唯一可用账号」或
+    // 「发件账号与收件人相同（发给自己存档）」时直发，多账号不猜用哪个发；
+    // 直发失败如实报并回落系统邮件，不假报已发送。
+    let usable = HQMailStore.loadAccounts().filter {
+      $0.isViGs ? !$0.resendKey.isEmpty : !$0.password.isEmpty
+    }
+    let sender = usable.first { $0.email.lowercased() == recipient.lowercased() }
+      ?? (usable.count == 1 ? usable.first : nil)
+    if let sender, HQMailSender.isValidAddress(recipient) {
+      store.msg = "正在用 \(sender.email) 直发备份邮件…"
+      let subject = "大明油管家备份 \(day)"
+      let atts = attachments.map {
+        HQMailOutgoingAttachment(name: $0.name, data: $0.data, mimeType: $0.mime)
+      }
+      Task.detached(priority: .userInitiated) {
+        do {
+          try HQMailSender.send(account: sender, to: [recipient],
+                                subject: subject, body: summary, attachments: atts)
+          await MainActor.run {
+            mailBackupLastAt = Date().timeIntervalSince1970
+            appendMailLog("邮件备份已直发到 \(recipient)（发件 \(sender.email)）")
+            store.msg = "✅ 邮件备份已直发到 \(recipient)"
+          }
+        } catch {
+          await MainActor.run {
+            appendMailLog("直发失败：\(error.localizedDescription)，已回落系统邮件")
+            store.msg = "⚠️ 直发失败（\(error.localizedDescription)），改用系统邮件发送"
+            presentMailComposerOrShare(recipient: recipient, day: day,
+                                       summary: summary, attachments: attachments,
+                                       json: json)
+          }
+        }
+      }
+      return
+    }
+    presentMailComposerOrShare(recipient: recipient, day: day, summary: summary,
+                               attachments: attachments, json: json)
+  }
+
+  func presentMailComposerOrShare(recipient: String, day: String, summary: String,
+                                  attachments: [(data: Data, mime: String, name: String)],
+                                  json: Data) {
     if MFMailComposeViewController.canSendMail() {
-      mailItem = FUMailBackupItem(recipient: backupEmail.trimmingCharacters(in: .whitespaces),
+      mailItem = FUMailBackupItem(recipient: recipient,
                                   subject: "大明油管家备份 \(day)", body: summary,
                                   attachments: attachments)
     } else {
@@ -3036,18 +3231,47 @@ struct FUSettingsView: View {
     totalRows.append(["合计/Total(L)", FUnumStr(all.reduce(0) { $0 + ($1["liters"]?.n ?? 0) })])
     totalRows.append(["制表人：          库管：          物资设备部：          项目经理："])
     if pdf {
+      // 表格 PDF（与 Excel 同数据口径）：分表带各自合计，总表带公司/项目抬头与总合计
+      let stamp = FUdayString(Date())
+      func sumL(_ rows: [FURow]) -> String {
+        FUnumStr((rows.reduce(0) { $0 + ($1["liters"]?.n ?? 0) } * 100).rounded() / 100)
+      }
       if account == "分表" {
-        let lines = ["机械设备加油表（分表 · \(timeRange)）", "", "【监理及外部】"]
-          + simpleRows(grp("监理及外部")).map { $0.joined(separator: "    ") }
-          + ["", "【87KM用油】"]
-          + simpleRows(grp("87KM")).map { $0.joined(separator: "    ") }
-        DMExport.deliver(FUmakePDFFile("CRCEG加油分表-\(FUymdCompact(Date())).pdf",
-                                  title: "机械设备加油表（分表 · \(timeRange)）",
-                                  lines: lines)?.url) { store.msg = $0 }
+        let jianli = grp("监理及外部"), km87 = grp("87KM")
+        let sections = [
+          FUPDFSection(heading: "监理及外部（\(jianli.count) 笔）",
+                       headers: ["序号", "日期", "使用部位", "加油量(L)", "签名"],
+                       rows: Array(simpleRows(jianli).dropFirst()),
+                       widths: [1, 2, 3, 2, 2],
+                       totalLabel: "合计", totalValue: sumL(jianli), totalColumn: 3),
+          FUPDFSection(heading: "87KM用油（\(km87.count) 笔）",
+                       headers: ["序号", "日期", "使用部位", "加油量(L)", "签名"],
+                       rows: Array(simpleRows(km87).dropFirst()),
+                       widths: [1, 2, 3, 2, 2],
+                       totalLabel: "合计", totalValue: sumL(km87), totalColumn: 3),
+        ]
+        DMExport.deliver(FUmakeTablePDFFile(
+          "CRCEG加油分表-\(FUymdCompact(Date())).pdf",
+          title: "机械设备加油表（分表）",
+          subtitle: "范围：\(timeRange) · 共 \(jianli.count + km87.count) 笔 · 合计 \(sumL(jianli + km87)) L · 生成于 \(stamp) · 签名栏留空手签",
+          sections: sections)?.url) { store.msg = $0 }
       } else {
-        DMExport.deliver(FUmakePDFFile("CRCEG加油表-\(FUymdCompact(Date())).pdf",
-                                  title: "机械设备加油表（总表 · \(timeRange)）",
-                                  lines: totalRows.map { $0.joined(separator: "    ") })?.url) { store.msg = $0 }
+        let bodyRows: [[String]] = all.enumerated().map { i, u in
+          [String(i + 1), dotDate(u), plateOf(u),
+           u["km"]?.n != nil ? FUnumStr(u["km"]?.n) : FUnumStr(u["hours"]?.n),
+           FUnumStr(u["liters"]?.n), ""]
+        }
+        let section = FUPDFSection(
+          heading: "总表（含监理+自用+87KM全部，\(all.count) 笔）",
+          headers: ["序号/Number", "日期/Date", "车牌号/License plate",
+                    "H/KM", "加油量/Fuel charge (L)", "签名/Signature"],
+          rows: bodyRows, widths: [1.2, 1.6, 2.4, 1.6, 2.2, 2],
+          totalLabel: "合计/Total(L)", totalValue: sumL(all), totalColumn: 4)
+        DMExport.deliver(FUmakeTablePDFFile(
+          "CRCEG加油表-\(FUymdCompact(Date())).pdf",
+          title: "机械设备加油表/Mechanical equipment table",
+          subtitle: "公司名称/Company name：中铁建工集团有限公司/CRCEG　项目名称/Project name：WWK　用油单位/CRCEG\n范围：\(timeRange) · 生成于 \(stamp) · 制表人：____　库管：____　物资设备部：____　项目经理：____",
+          sections: [section])?.url) { store.msg = $0 }
       }
     } else {
       let sheets = account == "分表"

@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 let HQ_NAVY = Color(red: 0.106, green: 0.208, blue: 0.451)
 let HQ_DARK = Color(red: 0.024, green: 0.051, blue: 0.133)
 let HQ_GOLD = Color(red: 0.831, green: 0.686, blue: 0.216)
-let HQ_VERSION = "1.11.0"
+let HQ_VERSION = "1.11.1"
 let HQ_LOGO = ["zc":"ZCIcon","fu":"FUIcon","ku":"logo-ku","so":"logo-so","jk":"logo-jk","bl":"logo-bl","fy":"logo-fy","lk":"logo-lk","fs":"logo-fs","zb":"logo-zb","mx":"logo-mx","dh":"logo-dh","dj":"logo-dj","m":"logo-m","tools":"logo-tools","records":"logo-records","chama":"logo-chama","switch":"logo-muse"]
 // 主题：0深蓝金 1浅色 2深色；字体缩放存本机
 // 主题/字号内存缓存：body 里九百处调用不再每次读 UserDefaults；设置变更经通知刷新缓存即时生效
@@ -152,6 +152,8 @@ enum HQWebPool {
 
 // blob/data 下载桥：页面点 a[download]/blob 链接时把内容交原生确认保存
 // （WKWebView 本身不处理 blob 下载，旧版点了没反应）。上限 20MB。
+// http(s) 的 a[download] 同样拦截交原生 startDownload：旧版只认 blob/data，
+// 普通链接带 download 属性时 WKWebView 忽略该属性、直接导航离开当前页。
 enum HQDownloadBridge {
   static let script = """
   (function(){
@@ -159,29 +161,216 @@ enum HQDownloadBridge {
     document.addEventListener('click', function(e){
       var a = e.target && e.target.closest ? e.target.closest('a') : null;
       if(!a || !a.href) return;
-      if(a.href.indexOf('blob:') !== 0 && a.href.indexOf('data:') !== 0) return;
+      var isBlob = a.href.indexOf('blob:') === 0 || a.href.indexOf('data:') === 0;
+      var isHttpDownload = a.hasAttribute('download') &&
+        (a.href.indexOf('https://') === 0 || a.href.indexOf('http://') === 0);
+      if(!isBlob && !isHttpDownload) return;
       e.preventDefault();
       var name = a.download || 'download.bin';
+      if(isHttpDownload){
+        window.webkit.messageHandlers.hqDownload.postMessage({url:a.href, name:name});
+        return;
+      }
       fetch(a.href).then(function(r){ return r.blob(); }).then(function(b){
         if(b.size > 20*1024*1024){ window.webkit.messageHandlers.hqDownload.postMessage({error:'文件超过20MB，未保存'}); return; }
+        if(b.size === 0){ window.webkit.messageHandlers.hqDownload.postMessage({error:'下载内容为空，未保存'}); return; }
         var fr = new FileReader();
         fr.onload = function(){
           var s = String(fr.result || '');
           window.webkit.messageHandlers.hqDownload.postMessage({name:name, b64:s.split(',')[1] || ''});
         };
+        fr.onerror = function(){ window.webkit.messageHandlers.hqDownload.postMessage({error:'下载内容读取失败'}); };
         fr.readAsDataURL(b);
       }).catch(function(){ window.webkit.messageHandlers.hqDownload.postMessage({error:'下载内容读取失败'}); });
     }, true);
   })();
   """
-  static func save(name: String, data: Data) -> String {
-    let safe = name.components(separatedBy: CharacterSet(charactersIn: "/\\:")).joined(separator: "_")
+  /// 文件名净化（防穿越/隐藏文件/超长）：只取最后一段，去控制字符与路径分隔符，
+  /// 去首尾点与空格（".."、".ssh" 这类不落盘），总长封顶 120 字保扩展名。
+  static func safeFilename(_ raw: String, fallback: String = "download.bin") -> String {
+    var name = raw.components(separatedBy: CharacterSet(charactersIn: "/\\:")).last ?? ""
+    name = name.components(separatedBy: .controlCharacters).joined()
+      .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+    if name.isEmpty { return fallback }
+    if name.count > 120 {
+      let ext = (name as NSString).pathExtension
+      let stem = (name as NSString).deletingPathExtension
+      name = String(stem.prefix(ext.isEmpty ? 120 : 119 - ext.count))
+        + (ext.isEmpty ? "" : "." + ext)
+    }
+    return name.isEmpty ? fallback : name
+  }
+  static var downloadsDir: URL {
     let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("Downloads", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let url = dir.appendingPathComponent(safe.isEmpty ? "download.bin" : safe)
-    do { try data.write(to: url, options: .atomic); return "已保存到总部 Documents/Downloads/" + url.lastPathComponent }
-    catch { return "保存失败：" + error.localizedDescription }
+    return dir
+  }
+  /// 同名不覆盖：a.pdf 已存在则落 a (1).pdf（旧版同名下载静默覆盖旧文件）
+  static func uniqueDestination(_ rawName: String) -> URL {
+    let safe = safeFilename(rawName)
+    let dir = downloadsDir
+    var url = dir.appendingPathComponent(safe)
+    guard FileManager.default.fileExists(atPath: url.path) else { return url }
+    let ext = (safe as NSString).pathExtension
+    let stem = (safe as NSString).deletingPathExtension
+    var i = 1
+    repeat {
+      url = dir.appendingPathComponent(ext.isEmpty ? "\(stem) (\(i))" : "\(stem) (\(i)).\(ext)")
+      i += 1
+    } while FileManager.default.fileExists(atPath: url.path)
+    return url
+  }
+  static func save(name: String, data: Data) -> String {
+    guard !data.isEmpty, data.count <= 20 * 1024 * 1024 else {
+      return "保存失败：文件为空或超过20MB，未保存"
+    }
+    let url = uniqueDestination(name)
+    do {
+      try data.write(to: url, options: .atomic)
+      let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+      guard size == data.count else { return "保存失败：写入不完整，未保存" }
+      return "✅ 已保存到总部 Documents/Downloads/" + url.lastPathComponent
+    } catch { return "保存失败：" + error.localizedDescription }
+  }
+}
+
+// 下载扩展名路由 + 外域下载确认（总部网页/切号/代码仓三处 WebView 共用同一口径）：
+// 旧版只看 canShowMIMEType 与附件头——服务器把 xlsx/apk 标成可显示类型时
+// 点了直接导航白屏/乱码，不走下载；且白名单外附件经重定向可静默落盘、无确认。
+enum HQDownloadRoute {
+  /// 命中即走 WKDownload（不导航）。pdf/txt/html/图片保留内嵌预览，
+  /// 带附件头的仍由 disposition 规则下载，不受此表影响。
+  static let exts: Set<String> = [
+    "apk", "ipa", "dmg", "pkg", "exe", "msi", "deb", "rpm", "appimage",
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst",
+    "xlsx", "xls", "xlsm", "docx", "doc", "pptx", "ppt", "odt", "ods", "odp",
+    "csv", "tsv", "epub", "mobi", "iso", "img", "bin", "crx", "xpi",
+    "mp4", "mov", "m4v", "mkv", "avi", "webm", "mp3", "m4a", "wav", "flac",
+  ]
+  static func isDownloadExtension(_ url: URL?) -> Bool {
+    guard let url else { return false }
+    return exts.contains(url.pathExtension.lowercased())
+  }
+  static func dispositionFilename(_ disp: String) -> String? {
+    // filename*=UTF-8''%E4%B8%AD... 优先，其次 filename="..."
+    if let r = disp.range(of: "filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)",
+                          options: [.regularExpression, .caseInsensitive]) {
+      let v = String(disp[r]).split(separator: "'", maxSplits: 2).last.map(String.init) ?? ""
+      return v.removingPercentEncoding ?? v
+    }
+    if let r = disp.range(of: "filename\\s*=\\s*\"?([^\";]+)\"?",
+                          options: [.regularExpression, .caseInsensitive]) {
+      var v = String(disp[r])
+      if let eq = v.firstIndex(of: "=") { v = String(v[v.index(after: eq)...]) }
+      return v.trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+    }
+    return nil
+  }
+  static func shouldDownload(response: WKNavigationResponse) -> Bool {
+    let http = response.response as? HTTPURLResponse
+    let disp = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+    if disp.lowercased().contains("attachment") { return true }
+    if !response.canShowMIMEType { return true }
+    if isDownloadExtension(response.response.url) { return true }
+    if let fn = dispositionFilename(disp),
+       exts.contains((fn as NSString).pathExtension.lowercased()) { return true }
+    return false
+  }
+  /// 响应策略统一入口：该下载的走下载；白名单外先弹确认显 host+文件名，
+  /// 取消/弹窗失败都回 cancel 并明示，绝不静默落盘也不哑火。
+  /// allowed 按所在容器白名单传（总部 HQSecurity.allowed / 切号 switchAllowed）。
+  static func decide(response: WKNavigationResponse, allowed: (URL) -> Bool,
+                     onNotice: ((String) -> Void)?,
+                     handler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    guard shouldDownload(response: response) else { handler(.allow); return }
+    guard let u = response.response.url, !allowed(u) else { handler(.download); return }
+    let http = response.response as? HTTPURLResponse
+    let disp = http?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+    let name = HQDownloadBridge.safeFilename(
+      dispositionFilename(disp) ?? u.lastPathComponent)
+    var decided = false
+    func decideOnce(_ p: WKNavigationResponsePolicy) {
+      if decided { return }; decided = true; handler(p)
+    }
+    DMExport.confirm(
+      title: "下载白名单外文件？",
+      message: "\(u.host ?? "") 不在白名单内，要下载「\(name)」到总部 Documents/Downloads。确认是你要点的文件再继续，防钓鱼/误下。",
+      destructive: false,
+      onYes: { decideOnce(.download) }) { msg in
+        decideOnce(.cancel)
+        onNotice?(msg == "已取消" ? "已取消下载（白名单外：\(u.host ?? "")）" : msg)
+      }
+  }
+  // 下载落点登记：完成时回读校验大小>0 并报文件名（旧版只报「下载完成」，
+  // 0 字节/截断也报成功，且不知道存成了哪个文件）
+  private static var destinations: [ObjectIdentifier: URL] = [:]
+  static func destination(for download: WKDownload, response: URLResponse,
+                          suggestedFilename: String) -> URL {
+    var name = suggestedFilename
+    if (name as NSString).pathExtension.isEmpty,
+       let ext = response.url?.pathExtension, !ext.isEmpty {
+      name += "." + ext  // 服务器没给扩展名时按地址补，免得下成无后缀打不开
+    }
+    let url = HQDownloadBridge.uniqueDestination(name)
+    destinations[ObjectIdentifier(download)] = url
+    return url
+  }
+  static func finished(_ download: WKDownload) -> String {
+    let url = destinations.removeValue(forKey: ObjectIdentifier(download))
+    guard let url,
+          let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int,
+          size > 0 else {
+      return "⚠️ 下载结束但文件为空或没落盘，请重试"
+    }
+    let sizeText = size < 1024 ? "\(size) B"
+      : String(format: "%.1f KB", Double(size) / 1024)
+    return "✅ 下载完成：\(url.lastPathComponent)（\(sizeText)），已保存到总部 Documents/Downloads/"
+  }
+  static func failed(_ download: WKDownload, _ error: Error) -> String {
+    destinations.removeValue(forKey: ObjectIdentifier(download))
+    return "⚠️ 下载失败：" + error.localizedDescription
+  }
+  /// blob/data 与 http a[download] 的统一处理（含外域确认）。
+  /// startHTTP 由所在容器提供（用自己的 WKWebView startDownload，保登录态/隔离仓）。
+  static func handleBridgeMessage(_ message: WKScriptMessage, allowed: (URL) -> Bool,
+                                  onNotice: ((String) -> Void)?,
+                                  startHTTP: @escaping (URL) -> Void) {
+    guard message.name == "hqDownload",
+          let o = message.body as? [String: Any] else { return }
+    if let err = o["error"] as? String { onNotice?(err); return }
+    let pageURL = message.frameInfo.request.url
+    let pageAllowed = pageURL.map(allowed) ?? false
+    func confirmExternal(host: String, name: String, _ run: @escaping () -> Void) {
+      DMExport.confirm(
+        title: "下载白名单外文件？",
+        message: "\(host) 不在白名单内，要下载「\(HQDownloadBridge.safeFilename(name))」到总部 Documents/Downloads。确认是你要点的文件再继续。",
+        destructive: false, onYes: run) { msg in
+          onNotice?(msg == "已取消" ? "已取消下载（白名单外：\(host)）" : msg)
+        }
+    }
+    if let urlStr = o["url"] as? String {
+      guard let u = URL(string: urlStr),
+            u.scheme == "https" || u.scheme == "http" else {
+        onNotice?("⚠️ 下载链接无效，未下载"); return
+      }
+      if allowed(u) { startHTTP(u) }
+      else { confirmExternal(host: u.host ?? "", name: (o["name"] as? String) ?? u.lastPathComponent) { startHTTP(u) } }
+      return
+    }
+    guard let b64 = o["b64"] as? String, !b64.isEmpty,
+          b64.count <= 28 * 1024 * 1024,
+          let data = Data(base64Encoded: b64), !data.isEmpty else {
+      onNotice?("⚠️ 下载内容损坏或为空，未保存"); return
+    }
+    let name = (o["name"] as? String) ?? "download.bin"
+    if pageAllowed {
+      onNotice?(HQDownloadBridge.save(name: name, data: data))
+    } else {
+      confirmExternal(host: pageURL?.host ?? "未知来源", name: name) {
+        onNotice?(HQDownloadBridge.save(name: name, data: data))
+      }
+    }
   }
 }
 struct HQWebView: UIViewRepresentable {
@@ -199,6 +388,7 @@ struct HQWebView: UIViewRepresentable {
     context.coordinator.onNavState = onNavState
     context.coordinator.onNotice = onNotice
     if let w = HQWebPool.take(key) {
+      context.coordinator.webView = w
       w.navigationDelegate = context.coordinator
       w.uiDelegate = context.coordinator
       HQCurrentWeb.claim(w, owner: key)
@@ -229,6 +419,7 @@ struct HQWebView: UIViewRepresentable {
     cfg.allowsInlineMediaPlayback = true
     cfg.allowsPictureInPictureMediaPlayback = true
     let w = WKWebView(frame: .zero, configuration: cfg)
+    context.coordinator.webView = w
     w.navigationDelegate = context.coordinator
     w.uiDelegate = context.coordinator
     HQCurrentWeb.claim(w, owner: key)
@@ -239,6 +430,7 @@ struct HQWebView: UIViewRepresentable {
     return w
   }
   func updateUIView(_ w: WKWebView, context: Context) {
+    context.coordinator.webView = w
     context.coordinator.onLoaded = onLoaded
     context.coordinator.onExternal = onExternal
     context.coordinator.onNavState = onNavState
@@ -254,6 +446,10 @@ struct HQWebView: UIViewRepresentable {
     var onNotice: ((String) -> Void)?
     var lastURL: URL?
     var pendingUpload: (([URL]?) -> Void)?
+    weak var webView: WKWebView?
+    // 白名单外下载扩展名链接先放行到响应层做一次下载确认（免双弹）；
+    // 若服务器回的不是文件而是网页，响应层再拦回外链确认，不静默导航
+    var pendingExternalDownload: URL?
     func reportNav(_ w: WKWebView) { onNavState?(w.canGoBack, w.canGoForward) }
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
       onLoaded?(); reportNav(w)
@@ -269,7 +465,14 @@ struct HQWebView: UIViewRepresentable {
       }
       if u.scheme == "http" || u.scheme == "https" {
         lastURL = u
-        // 白名单外：点链接/表单提交都先确认显 host（防钓鱼），程序跳转放行不断登录流
+        // 白名单外：点链接/表单提交都先确认显 host（防钓鱼），程序跳转放行不断登录流。
+        // 例外：下载扩展名链接放行到响应层，由下载确认统一弹一次（免先弹外链再弹下载）
+        if !HQSecurity.allowed(u), action.navigationType == .linkActivated,
+           HQDownloadRoute.isDownloadExtension(u), action.targetFrame?.isMainFrame ?? true {
+          pendingExternalDownload = u
+          decisionHandler(.allow)
+          return
+        }
         if !HQSecurity.allowed(u),
            action.navigationType == .linkActivated || action.navigationType == .formSubmitted {
           decisionHandler(.cancel)
@@ -290,12 +493,20 @@ struct HQWebView: UIViewRepresentable {
     }
     func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-      // 下载：不可显示类型或附件头走 WKDownload，确认后存 Documents/Downloads
-      let disp = (response.response as? HTTPURLResponse)?
-        .value(forHTTPHeaderField: "Content-Disposition") ?? ""
-      if !response.canShowMIMEType || disp.lowercased().contains("attachment") {
-        decisionHandler(.download)
-      } else { decisionHandler(.allow) }
+      // 扩展名路由+附件头+不可显示类型统一走下载；白名单外先确认（HQDownloadRoute）
+      if pendingExternalDownload != nil {
+        pendingExternalDownload = nil
+        if !HQDownloadRoute.shouldDownload(response: response),
+           let u = response.response.url, !HQSecurity.allowed(u) {
+          // 下载扩展名链接实际回网页：拦回外链确认，不静默打开白名单外页面
+          decisionHandler(.cancel)
+          if let ext = onExternal { ext(u) }
+          else { onNotice?("外链已拦截：" + (u.host ?? "") + " 不在总部白名单内") }
+          return
+        }
+      }
+      HQDownloadRoute.decide(response: response, allowed: HQSecurity.allowed,
+                             onNotice: onNotice, handler: decisionHandler)
     }
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction,
                  didBecome download: WKDownload) { download.delegate = self }
@@ -304,28 +515,25 @@ struct HQWebView: UIViewRepresentable {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String,
                   completionHandler: @escaping (URL?) -> Void) {
-      let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Downloads", isDirectory: true)
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      let safe = suggestedFilename.components(separatedBy: CharacterSet(charactersIn: "/\\:"))
-        .joined(separator: "_")
-      completionHandler(dir.appendingPathComponent(safe.isEmpty ? "download.bin" : safe))
+      completionHandler(HQDownloadRoute.destination(
+        for: download, response: response, suggestedFilename: suggestedFilename))
     }
     func downloadDidFinish(_ download: WKDownload) {
-      onNotice?("下载完成，已保存到总部 Documents/Downloads/")
+      onNotice?(HQDownloadRoute.finished(download))
     }
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-      onNotice?("下载失败：" + error.localizedDescription)
+      onNotice?(HQDownloadRoute.failed(download, error))
     }
     func userContentController(_ controller: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-      guard message.name == "hqDownload",
-            let o = message.body as? [String: Any] else { return }
-      if let err = o["error"] as? String { onNotice?(err); return }
-      guard let b64 = o["b64"] as? String, let data = Data(base64Encoded: b64) else {
-        onNotice?("下载内容损坏，未保存"); return
+      HQDownloadRoute.handleBridgeMessage(message, allowed: HQSecurity.allowed,
+                                          onNotice: onNotice) { [weak self] u in
+        guard let w = self?.webView else {
+          self?.onNotice?("⚠️ 页面已关闭，下载未开始，请重新点一次"); return
+        }
+        w.startDownload(using: URLRequest(url: u)) { dl in dl.delegate = self }
+        self?.onNotice?("正在下载 \(u.lastPathComponent)…")
       }
-      onNotice?(HQDownloadBridge.save(name: (o["name"] as? String) ?? "download.bin", data: data))
     }
     // 上传：系统文件面板，选完回填页面（绑当前页，不串页）
     @available(iOS 18.4, *)
@@ -721,6 +929,10 @@ struct HQHome: View {
                   if favs.contains(p.id) { favs.removeAll { $0 == p.id } } else { favs.append(p.id) }
                   UserDefaults.standard.set(favs, forKey: "hq-favs")
                 }
+                if p.url.hasPrefix("http") {
+                  Button("复制链接") { UIPasteboard.general.string = p.url }
+                }
+                Button("复制名称") { UIPasteboard.general.string = p.name }
               }
             }
           }
@@ -1049,11 +1261,14 @@ enum HQFaceAuth {
     }
   }
 }
-class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+                   WKScriptMessageHandler {
   var onFinish: ((URL?) -> Void)?
   var onExternal: ((URL) -> Void)?
   var onNotice: ((String) -> Void)?
   var lastURL: URL?
+  weak var webView: WKWebView?
+  var pendingExternalDownload: URL?
   func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) { onFinish?(w.url) }
   // 导航白名单（单一数据源 HQSecurity.switchDomains）：槽内只留 Muse/
   // Anthropic/Meta/Google 登录域；白名单外点链接弹确认显 host，
@@ -1068,6 +1283,13 @@ class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
     if u.scheme == "http" || u.scheme == "https" {
       lastURL = u
+      // 下载扩展名外链放行到响应层统一弹下载确认（与总部网页同口径，免双弹）
+      if !HQSecurity.switchAllowed(u), action.navigationType == .linkActivated,
+         HQDownloadRoute.isDownloadExtension(u), action.targetFrame?.isMainFrame ?? true {
+        pendingExternalDownload = u
+        decisionHandler(.allow)
+        return
+      }
       if !HQSecurity.switchAllowed(u),
          action.navigationType == .linkActivated || action.navigationType == .formSubmitted {
         decisionHandler(.cancel)
@@ -1084,11 +1306,18 @@ class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
   }
   func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse,
                decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-    let disp = (response.response as? HTTPURLResponse)?
-      .value(forHTTPHeaderField: "Content-Disposition") ?? ""
-    if !response.canShowMIMEType || disp.lowercased().contains("attachment") {
-      decisionHandler(.download)
-    } else { decisionHandler(.allow) }
+    if pendingExternalDownload != nil {
+      pendingExternalDownload = nil
+      if !HQDownloadRoute.shouldDownload(response: response),
+         let u = response.response.url, !HQSecurity.switchAllowed(u) {
+        decisionHandler(.cancel)
+        if let ext = onExternal { ext(u) }
+        else { onNotice?("外链已拦截：" + (u.host ?? "") + " 不在切号白名单内") }
+        return
+      }
+    }
+    HQDownloadRoute.decide(response: response, allowed: HQSecurity.switchAllowed,
+                           onNotice: onNotice, handler: decisionHandler)
   }
   func webView(_ w: WKWebView, navigationAction: WKNavigationAction,
                didBecome download: WKDownload) { download.delegate = self }
@@ -1097,18 +1326,26 @@ class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
   func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                 suggestedFilename: String,
                 completionHandler: @escaping (URL?) -> Void) {
-    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Downloads", isDirectory: true)
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let safe = suggestedFilename.components(separatedBy: CharacterSet(charactersIn: "/\\:"))
-      .joined(separator: "_")
-    completionHandler(dir.appendingPathComponent(safe.isEmpty ? "download.bin" : safe))
+    completionHandler(HQDownloadRoute.destination(
+      for: download, response: response, suggestedFilename: suggestedFilename))
   }
   func downloadDidFinish(_ download: WKDownload) {
-    onNotice?("下载完成，已保存到总部 Documents/Downloads/")
+    onNotice?(HQDownloadRoute.finished(download))
   }
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-    onNotice?("下载失败：" + error.localizedDescription)
+    onNotice?(HQDownloadRoute.failed(download, error))
+  }
+  // blob/data/a[download] 下载桥（旧版切号容器没注入，点了静默没反应）
+  func userContentController(_ controller: WKUserContentController,
+                             didReceive message: WKScriptMessage) {
+    HQDownloadRoute.handleBridgeMessage(message, allowed: HQSecurity.switchAllowed,
+                                        onNotice: onNotice) { [weak self] u in
+      guard let w = self?.webView else {
+        self?.onNotice?("⚠️ 页面已关闭，下载未开始，请重新点一次"); return
+      }
+      w.startDownload(using: URLRequest(url: u)) { dl in dl.delegate = self }
+      self?.onNotice?("正在下载 \(u.lastPathComponent)…")
+    }
   }
   // 新窗口：只响应用户点按，白名单内本槽加载（登录态仍在该槽隔离仓），
   // 白名单外确认，自动弹窗拒绝明示
@@ -1179,12 +1416,16 @@ struct HQSwitchWeb: UIViewRepresentable {
     // 头像大图守卫随文档注入（与通用网页一致），不只靠加载后补触发
     cfg.userContentController.addUserScript(WKUserScript(
       source: HQViewerGuard.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    cfg.userContentController.addUserScript(WKUserScript(
+      source: HQDownloadBridge.script, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+    cfg.userContentController.add(context.coordinator, name: "hqDownload")
     if #available(iOS 17.0, *) {
       cfg.websiteDataStore = WKWebsiteDataStore(forIdentifier: HQSlotStore.uuid(slot))
     } else {
       cfg.websiteDataStore = .nonPersistent()
     }
     let w = WKWebView(frame: .zero, configuration: cfg)
+    context.coordinator.webView = w
     w.navigationDelegate = context.coordinator
     w.uiDelegate = context.coordinator
     HQCurrentWeb.claim(w, owner: "switch-\(slot)")
@@ -1194,6 +1435,7 @@ struct HQSwitchWeb: UIViewRepresentable {
     return w
   }
   func updateUIView(_ w: WKWebView, context: Context) {
+    context.coordinator.webView = w
     context.coordinator.onFinish = onLoaded
     context.coordinator.onExternal = onExternal
     context.coordinator.onNotice = onNotice
@@ -1705,7 +1947,7 @@ struct HQSwitchPage: View {
   func checkUpdate() async {
     do {
       let info = try await HQUpdate.fetch()
-      fillMsg = HQUpdate.newer(info.version, than: HQ_VERSION)
+      fillMsg = HQUpdate.isNewer(info)
         ? "有新版 v\(info.version)，到设置页更新中心安装（App 内不能自装）"
         : "已是最新版 v" + HQ_VERSION
     } catch {
@@ -1948,12 +2190,13 @@ struct HQCustomSpaces: View {
             }.frame(maxWidth: .infinity).padding(.vertical, 12).background(HQ_CARD).cornerRadius(16)
           }
           .contextMenu {
+            Button("复制链接") { UIPasteboard.general.string = it.url }
             Button("编辑") { editing = it; showForm = true }
             Button("删除", role: .destructive) { items.removeAll { $0.id == it.id }; HQCustomStore.save(items) }
           }
         }
       }
-      Text("长按自定义空间可编辑/删除").foregroundColor(HQ_TEXT.opacity(0.45)).font(.system(size: 12 * HQ_FS()))
+      Text("长按自定义空间可复制链接/编辑/删除").foregroundColor(HQ_TEXT.opacity(0.45)).font(.system(size: 12 * HQ_FS()))
     }
     .fullScreenCover(item: $open) { p in HQWebPage(product: p) }
     .sheet(isPresented: $showForm) {
@@ -2014,26 +2257,51 @@ extension UIImage {
 }
 
 
-// 代码仓：独立 WKWebsiteDataStore 隔离 GitHub 登录态，不串切号环境，令牌不硬编码
+// 代码仓：独立 WKWebsiteDataStore 隔离 GitHub 登录态，不串切号环境，令牌不硬编码。
+// 旧版没挂任何导航代理：白名单外链接不确认、附件/blob 下载点了没反应、
+// 页面可自动开窗——现与总部网页共用同一 Coord（白名单确认+扩展名下载路由）。
 struct HQRepoWeb: UIViewRepresentable {
   let url: URL
+  var onExternal: ((URL) -> Void)? = nil
+  var onNotice: ((String) -> Void)? = nil
+  var onWebView: ((WKWebView) -> Void)? = nil
+  func makeCoordinator() -> HQWebView.Coord { HQWebView.Coord() }
   func makeUIView(context: Context) -> WKWebView {
     let cfg = WKWebViewConfiguration()
+    cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
+    cfg.userContentController.addUserScript(WKUserScript(
+      source: HQDownloadBridge.script, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+    cfg.userContentController.add(context.coordinator, name: "hqDownload")
     // 固定独立 UUID，不占切号槽位号（槽位增到 900 也不会与代码仓串登录态）
     if #available(iOS 17.0, *) {
       cfg.websiteDataStore = WKWebsiteDataStore(
         forIdentifier: UUID(uuidString: "D17E5A90-4C2B-4E8A-9F01-DA1111000001") ?? UUID())
     }
     let w = WKWebView(frame: .zero, configuration: cfg)
+    context.coordinator.webView = w
+    context.coordinator.onExternal = onExternal
+    context.coordinator.onNotice = onNotice
+    w.navigationDelegate = context.coordinator
+    w.uiDelegate = context.coordinator
     HQCurrentWeb.claim(w, owner: "repo")
+    DispatchQueue.main.async { onWebView?(w) }
     w.load(URLRequest(url: url)); return w
   }
-  func updateUIView(_ w: WKWebView, context: Context) {}
-  static func dismantleUIView(_ w: WKWebView, coordinator: ()) { HQCurrentWeb.release(w) }
+  func updateUIView(_ w: WKWebView, context: Context) {
+    context.coordinator.webView = w
+    context.coordinator.onExternal = onExternal
+    context.coordinator.onNotice = onNotice
+  }
+  static func dismantleUIView(_ w: WKWebView, coordinator: HQWebView.Coord) {
+    HQCurrentWeb.release(w)
+  }
 }
 struct HQRepoPage: View {
   let product: HQProduct
   @Environment(\.dismiss) var dismiss
+  @State private var externalURL: URL? = nil
+  @State private var notice = ""
+  @State private var webView: WKWebView? = nil
   var body: some View {
     VStack(spacing: 0) {
       HStack {
@@ -2041,7 +2309,28 @@ struct HQRepoPage: View {
         Spacer(); Text(product.name).foregroundColor(HQ_TEXT).font(.system(size: 17 * HQ_FS(), weight: .bold)); Spacer()
         Text("GitHub").foregroundColor(HQ_TEXT.opacity(0.6)).font(.system(size: 13 * HQ_FS()))
       }.padding(.horizontal, 16).padding(.vertical, 12).background(HQ_BG1)
-      if let u = URL(string: product.url) { HQRepoWeb(url: u) }
+      if let u = URL(string: product.url) {
+        HQRepoWeb(url: u, onExternal: { externalURL = $0 },
+                  onNotice: { notice = $0 }, onWebView: { webView = $0 })
+      }
+    }
+    .alert("提示", isPresented: Binding(get: { !notice.isEmpty },
+                                        set: { if !$0 { notice = "" } })) {
+      Button("好") { notice = "" }
+    } message: { Text(notice) }
+    .alert("打开白名单外链接？", isPresented: Binding(get: { externalURL != nil },
+                                                     set: { if !$0 { externalURL = nil } })) {
+      Button("在总部内打开") {
+        if let u = externalURL { webView?.load(URLRequest(url: u)) }
+        externalURL = nil
+      }
+      Button("用系统打开") {
+        if let u = externalURL { UIApplication.shared.open(u) }
+        externalURL = nil
+      }
+      Button("取消", role: .cancel) { externalURL = nil }
+    } message: {
+      Text("这个链接不在总部白名单内：\(externalURL?.host ?? externalURL?.absoluteString ?? "")。确认是你要点开的再继续，防钓鱼。")
     }
   }
 }
@@ -2948,6 +3237,9 @@ struct HQTasksPage: View {
                 .background(HQ_GOLD).cornerRadius(10).buttonStyle(.plain)
             }
             .contextMenu {
+              Button("复制任务") {
+                UIPasteboard.general.string = "\(t.date) \(t.name)"
+              }
               Button("编辑") { editing = t; editName = t.name; editDate = df.date(from: t.date) ?? Date() }
               Button("删除", role: .destructive) { remove(t) }
             }
@@ -3105,6 +3397,12 @@ struct HQContainersPage: View {
                 .font(.system(size: 13 * HQ_FS())).foregroundColor(.gray)
             }
             .contextMenu {
+              Button("复制编号") { UIPasteboard.general.string = c.number; ocrMsg = "✅ 已复制编号 \(c.number)" }
+              Button("复制整行") {
+                UIPasteboard.general.string = [c.number, c.date, c.note]
+                  .filter { !$0.isEmpty }.joined(separator: " ")
+                ocrMsg = "✅ 已复制整行"
+              }
               Button("编辑") {
                 editing = c; editNumber = c.number; editNote = c.note
                 editDay = df.date(from: c.date) ?? Date()
@@ -3117,11 +3415,14 @@ struct HQContainersPage: View {
             items.removeAll { ids.contains($0.id) }; persist()
           }
           HStack(spacing: 18) {
-            Button("复制全部（CSV）") { UIPasteboard.general.string = exportText }
+            Button("复制全部（CSV）") {
+              UIPasteboard.general.string = exportText; ocrMsg = "✅ CSV 已复制（共 \(items.count) 个）"
+            }
             Button("导出CSV文件") {
               let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("containers.csv")
-              if DMExport.writeVerified(Data(exportText.utf8), to: url) {
+              // BOM 防 Excel 打开中文表头/备注乱码（与油管家 CSV 同口径）
+              if DMExport.writeVerified(Data(("\u{FEFF}" + exportText).utf8), to: url) {
                 DMExport.deliver(url) { ocrMsg = $0 }
               } else { ocrMsg = "⚠️ CSV 没生成好，请重试" }
             }

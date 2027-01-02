@@ -906,14 +906,24 @@ final class MXStore: ObservableObject {
     MXKeychain.set("mx-session", "")
   }
   func checkForUpdate() async -> String {
-    // 平台差异：内嵌随总部升版；这里只比对安卓最新版号供参考
-    guard let url = URL(string: "https://mx.vi.gs/version.json"),
-          let (data, _) = try? await URLSession.shared.data(from: url),
+    // 平台差异：内嵌随总部升版；比对安卓最新版号并明示是否已对齐（统一 HQUpdate.compare）
+    guard let url = URL(string: "https://mx.vi.gs/version.json") else {
+      return "查不到安卓最新版。内嵌模块对齐安卓 v\(MXCrypto.moduleVersion)，随总部 App 升版更新。"
+    }
+    var req = URLRequest(url: url)
+    req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+    req.timeoutInterval = 10
+    guard let (data, resp) = try? await URLSession.shared.data(for: req),
+          (resp as? HTTPURLResponse)?.statusCode == 200,
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let v = obj["versionName"] as? String ?? obj["version"] as? String else {
+          let v = obj["versionName"] as? String ?? obj["version"] as? String,
+          !v.isEmpty else {
       return "查不到安卓最新版（离线）。内嵌模块对齐安卓 v\(MXCrypto.moduleVersion)，随总部 App 升版更新。"
     }
-    return "安卓最新 v\(v)；内嵌模块对齐 v\(MXCrypto.moduleVersion)，随总部 App 升版更新（iOS 不能应用内装 APK）。"
+    if HQUpdate.compare(v, MXCrypto.moduleVersion) > 0 {
+      return "安卓已有新版 v\(v)；内嵌模块对齐 v\(MXCrypto.moduleVersion)，待总部 App 升版跟进（iOS 不能应用内装 APK）。"
+    }
+    return "已对齐安卓最新 v\(MXCrypto.moduleVersion)，随总部 App 升版更新。"
   }
 
   // ---------- 导入导出 ----------
