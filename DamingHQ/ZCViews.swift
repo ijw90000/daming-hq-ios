@@ -9,14 +9,69 @@ import CryptoKit
 // 根因：同一视图挂多个 .sheet/confirmationDialog/fileImporter 时 SwiftUI 只可靠呈现其中一个，
 // 其余静默丢弃——点导出/输完密码后分享面板不弹、毫无反馈。导出一律走 UIKit 从最顶层 VC 直呈：
 // 先弹「导出已生成」多通道菜单（系统分享 / 存到「文件」/ 复制内容），任何一步失败都回提示，不哑火。
+// 文件大小统一格式（全仓唯一口径）：B/KB/MB/GB/TB 自适应，1024 进制。
+// 旧版各处手写只到 KB（大文件显 102400.0 KB）或只到 MB，现统一走这里。
+enum HQFileSize {
+  static func format(_ bytes: Int64) -> String {
+    if bytes < 0 { return "大小未知" }
+    if bytes < 1024 { return "\(bytes) B" }
+    let units = ["KB", "MB", "GB", "TB"]
+    var v = Double(bytes) / 1024
+    var i = 0
+    while v >= 1024 && i < units.count - 1 { v /= 1024; i += 1 }
+    return String(format: "%.1f %@", v, units[i])
+  }
+  static func format(_ bytes: Int) -> String { format(Int64(bytes)) }
+}
+// 导出/下载临时文件清理：交付后 1 小时删（分享/存文件窗口足够，过期可再点导出
+// 重新生成）；启动时清 >24 小时旧临时文件（含上次没删成的）。只动本 App
+// temporaryDirectory 顶层普通文件与 mx-backup-export 子目录，不碰 Documents
+// 里的下载成品与业务数据。
+enum HQTempCleanup {
+  static func scheduleDelete(_ url: URL, after seconds: TimeInterval = 3600) {
+    let tmp = FileManager.default.temporaryDirectory.standardizedFileURL.path
+    guard url.standardizedFileURL.path.hasPrefix(tmp + "/") else { return }
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+      try? FileManager.default.removeItem(at: url)
+    }
+  }
+  static func cleanupExpired(maxAge: TimeInterval = 24 * 3600) {
+    let fm = FileManager.default
+    guard let items = try? fm.contentsOfDirectory(
+      at: fm.temporaryDirectory,
+      includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey])
+    else { return }
+    for url in items {
+      let vals = try? url.resourceValues(
+        forKeys: [.contentModificationDateKey, .isRegularFileKey])
+      let age = Date().timeIntervalSince(vals?.contentModificationDate ?? Date())
+      if vals?.isRegularFile == true {
+        if age > maxAge { try? fm.removeItem(at: url) }
+      } else if url.lastPathComponent == "mx-backup-export" {
+        // 密匣备份临时子目录：>10 分钟清（与 MXStore.cleanupOldBackupTemps 同口径）
+        for sub in (try? fm.contentsOfDirectory(
+          at: url, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+          let mod = (try? sub.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate ?? Date()
+          if Date().timeIntervalSince(mod) > 600 { try? fm.removeItem(at: sub) }
+        }
+      }
+    }
+  }
+}
+// picker delegate 保活登记表：旧版单例槽 current，第二个 picker 打开会覆盖
+// 第一个 delegate（UIDocumentPicker.delegate 是弱引用）→ 第一个回调丢失/串话。
+// 改按实例登记、各自回调后只摘自己，多个 picker 并存互不干扰。
 final class DMExportPickerDelegate: NSObject, UIDocumentPickerDelegate {
-  static var current: DMExportPickerDelegate?
+  static var active: [ObjectIdentifier: DMExportPickerDelegate] = [:]
   var onMsg: (String) -> Void = { _ in }
+  func register() { Self.active[ObjectIdentifier(self)] = self }
+  private func unregister() { Self.active[ObjectIdentifier(self)] = nil }
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    onMsg("✅ 已保存到「文件」App"); DMExportPickerDelegate.current = nil
+    onMsg("✅ 已保存到「文件」App"); unregister()
   }
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    onMsg("已取消保存，文件还在，可再点导出"); DMExportPickerDelegate.current = nil
+    onMsg("已取消保存，文件还在，可再点导出"); unregister()
   }
 }
 enum DMExport {
@@ -72,7 +127,8 @@ enum DMExport {
       onMsg("⚠️ 导出失败：文件没生成或为空，请重试"); return
     }
     let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? nil
-    let sizeText = bytes.map { $0 < 1024 ? "\($0) B" : String(format: "%.1f KB", Double($0) / 1024) } ?? "大小未知"
+    let sizeText = bytes.map { HQFileSize.format($0) } ?? "大小未知"
+    HQTempCleanup.scheduleDelete(url)  // 临时导出 1 小时后删，不长期躺 temp
     onMsg("✅ 已生成 \(url.lastPathComponent)（\(sizeText)），选分享或存到「文件」")
     let alert = UIAlertController(title: "导出已生成",
       message: "\(url.lastPathComponent)（\(sizeText)）\n选一种方式拿走文件",
@@ -87,17 +143,25 @@ enum DMExport {
     alert.addAction(UIAlertAction(title: "存到「文件」App", style: .default) { _ in
       let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
       let delegate = DMExportPickerDelegate(); delegate.onMsg = onMsg
-      DMExportPickerDelegate.current = delegate
+      delegate.register()
       picker.delegate = delegate
       present(picker, onMsg)
     })
     let ext = url.pathExtension.lowercased()
-    if ["csv", "tsv", "txt", "json", "html"].contains(ext),
-       let text = try? String(contentsOf: url, encoding: .utf8), text.count < 200000 {
-      alert.addAction(UIAlertAction(title: "复制文件内容", style: .default) { _ in
-        UIPasteboard.general.string = text
-        onMsg("✅ 内容已复制，可粘贴到微信/备忘录")
-      })
+    if ["csv", "tsv", "txt", "json", "html"].contains(ext) {
+      // 复制上限保护：先按文件字节数闸门（≤1MB 才读），大文件不整读进内存；
+      // 旧版先 String(contentsOf:) 整读再判字数，几十 MB 导出点开菜单就吃满内存。
+      if let bytes, bytes <= 1_000_000,
+         let text = try? String(contentsOf: url, encoding: .utf8), text.count < 200000 {
+        alert.addAction(UIAlertAction(title: "复制文件内容", style: .default) { _ in
+          UIPasteboard.general.string = text
+          onMsg("✅ 内容已复制，可粘贴到微信/备忘录")
+        })
+      } else {
+        alert.addAction(UIAlertAction(title: "复制文件内容（超上限）", style: .default) { _ in
+          onMsg("⚠️ 文件 \(sizeText) 超过复制上限（1MB / 20 万字），未整读复制；请用系统分享或存到「文件」")
+        })
+      }
     }
     alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
       onMsg("已取消，文件已生成，可再点导出拿走")
@@ -169,21 +233,23 @@ enum DMExport {
   static func pickJSON(_ onPick: @escaping (URL) -> Void, _ onMsg: @escaping (String) -> Void) {
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .data])
     let delegate = DMImportPickerDelegate(); delegate.onPick = onPick; delegate.onMsg = onMsg
-    DMImportPickerDelegate.current = delegate
+    delegate.register()
     picker.delegate = delegate
     present(picker, onMsg)
   }
 }
 final class DMImportPickerDelegate: NSObject, UIDocumentPickerDelegate {
-  static var current: DMImportPickerDelegate?
+  static var active: [ObjectIdentifier: DMImportPickerDelegate] = [:]
   var onPick: (URL) -> Void = { _ in }
   var onMsg: (String) -> Void = { _ in }
+  func register() { Self.active[ObjectIdentifier(self)] = self }
+  private func unregister() { Self.active[ObjectIdentifier(self)] = nil }
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     if let u = urls.first { onPick(u) } else { onMsg("已取消导入") }
-    DMImportPickerDelegate.current = nil
+    unregister()
   }
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    onMsg("已取消导入"); DMImportPickerDelegate.current = nil
+    onMsg("已取消导入"); unregister()
   }
 }
 // 同视图双 sheet 合并为单 sheet(item:) 用的标识（多 .sheet 叠挂会静默哑火）
@@ -538,7 +604,10 @@ final class ZCPhotoCache {
 }
 func ZCdecodePhoto(_ photo: String) -> UIImage? {
   guard !photo.isEmpty else { return nil }
-  let key = NSString(string: "\(photo.count)|\(photo.prefix(48))|\(photo.suffix(48))")
+  // key 用全串 SHA256：旧版 长度+前48+后48，同头同尾同长不同中间的照片会
+  // 碰撞串图（data URI 头尾多为固定格式，风险真实存在）
+  let key = SHA256.hash(data: Data(photo.utf8))
+    .map { String(format: "%02x", $0) }.joined() as NSString
   if let hit = ZCPhotoCache.shared.object(forKey: key) { return hit }
   var b64 = photo
   if let r = photo.range(of: "base64,") { b64 = String(photo[r.upperBound...]) }
@@ -577,7 +646,9 @@ struct ZCImagePicker: UIViewControllerRepresentable {
     p.delegate = context.coordinator
     return p
   }
-  func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+  func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {
+    context.coordinator.parent = self  // 回调闭包随最新视图刷新，不串旧 onPick
+  }
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     var parent: ZCImagePicker

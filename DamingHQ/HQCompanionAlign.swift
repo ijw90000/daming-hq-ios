@@ -4,6 +4,7 @@ import AVFoundation
 import PhotosUI
 import ImageIO
 import UIKit
+import CryptoKit
 
 // HQCompanionAlign.swift —— Ai伴侣内嵌对齐安卓 v16.7（Worker+网页客户端同源）
 // 原生页接全服务端动作：listCompanions/listPresets/adoptPreset/createCompanion/
@@ -75,10 +76,12 @@ final class HQBLImageCache {
     return base.appendingPathComponent("hqbl-images", isDirectory: true)
   }
   private func diskURL(for url: URL, maxPixel: Int) -> URL {
-    let key = "\(maxPixel)-" + url.absoluteString
-    var hash: UInt64 = 1469598103934665603
-    for byte in key.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
-    return diskDir.appendingPathComponent(String(hash, radix: 16) + ".jpg")
+    // 全 URL+尺寸 SHA256：旧版 FNV-1a 64 位弱哈希，碰撞会串图；
+    // 内存 key 本就是全串，磁盘与之对齐。旧 FNV 文件留在 Caches 由系统回收。
+    let key = "\(maxPixel)|" + url.absoluteString
+    let hash = SHA256.hash(data: Data(key.utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    return diskDir.appendingPathComponent(hash + ".jpg")
   }
   /// 取图：内存 → 磁盘 → 网络；一律按 maxPixel 降采样解码，避免原图全尺寸进内存。
   func image(for url: URL, maxPixel: Int) async -> UIImage? {

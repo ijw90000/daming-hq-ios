@@ -156,7 +156,7 @@ struct HQDramaPage: View {
     }
   }
   private func fmtSize(_ b: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: b, countStyle: .file)
+    HQFileSize.format(b)  // 与全仓同一口径（1024 进制 B/KB/MB/GB）
   }
   private func fmtSec(_ s: Double) -> String {
     let t = Int(s); return String(format: "%d:%02d", t / 60, t % 60)

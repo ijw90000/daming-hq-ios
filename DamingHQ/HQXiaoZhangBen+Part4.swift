@@ -365,6 +365,7 @@ extension HQXiaoZhangBenPage {
   func importPreview(_ data: Data, kind: String, fromEnvelope: Bool = false) -> String {
     if kind == "db" {
       let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("xzb-import.db")
+      defer { try? FileManager.default.removeItem(at: tmp) }  // 明文账本 db 用后即删
       try? data.write(to: tmp, options: [.atomic])
       if let s = XZBDbBackup.read(url: tmp) {
         return "这是 .db 整库备份：明细 \(hqnArr(s, "records").count) 笔 · 工资 \(hqnArr(s, "months").count) 个月 · 债务 \(hqnArr(s, "debts").count) 条 · 人情 \(hqnArr(s, "gifts").count) 条。照片不在 .db 内，恢复后现有照片会清掉。"
@@ -417,6 +418,7 @@ extension HQXiaoZhangBenPage {
     }
     if kind == "db" {  // doImport
       let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("xzb-import.db")
+      defer { try? FileManager.default.removeItem(at: tmp) }  // 明文账本 db 用后即删
       try? data.write(to: tmp, options: [.atomic])
       guard let imported = XZBDbBackup.read(url: tmp) else {
         msg = "导入失败：.db 里没有小账本表，未覆盖现有数据"

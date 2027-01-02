@@ -253,10 +253,7 @@ struct HQMailDetailView: View {
     return df.string(from: date)
   }
   static func formatSize(_ bytes: Int) -> String {
-    if bytes < 0 { return "大小未知" }
-    if bytes < 1024 { return "\(bytes) B" }
-    if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024) }
-    return String(format: "%.1f MB", Double(bytes) / 1024 / 1024)
+    HQFileSize.format(bytes)  // 全仓统一 B/KB/MB/GB 自适应（旧版只到 MB）
   }
 
   private func download(_ att: HQMailAttachment) {

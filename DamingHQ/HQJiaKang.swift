@@ -2426,6 +2426,12 @@ struct HQJiaKangPage: View {
     } catch { return nil }
   }
   private func copyConflictCopy(_ url: URL) {
+    // 复制上限 5MB：先查大小再读，大文件不整读进内存/剪贴板
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
+    guard size <= 5 * 1024 * 1024 else {
+      msg = "⚠️ 冲突副本 \(HQFileSize.format(size)) 超过复制上限 5MB，未复制；请用恢复副本或导出备份处理"
+      return
+    }
     guard let data = try? Data(contentsOf: url),
           let text = String(data: data, encoding: .utf8) else {
       msg = "⚠️ 冲突副本读不到，未复制"; return

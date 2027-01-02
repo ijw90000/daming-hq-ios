@@ -241,12 +241,44 @@ enum HQDownloadBridge {
 enum HQDownloadRoute {
   /// 命中即走 WKDownload（不导航）。pdf/txt/html/图片保留内嵌预览，
   /// 带附件头的仍由 disposition 规则下载，不受此表影响。
+  // 补全口径：文档/压缩/安装/音视频/图片原图与设计源文件/字体/证书密钥/
+  // 数据与模型包/脚本。pdf/txt/html/json/xml 与 jpg/png/gif/webp/svg/bmp
+  // 保留内嵌预览不入表（带附件头的仍按 disposition 规则下载）。
   static let exts: Set<String> = [
-    "apk", "ipa", "dmg", "pkg", "exe", "msi", "deb", "rpm", "appimage",
-    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst",
-    "xlsx", "xls", "xlsm", "docx", "doc", "pptx", "ppt", "odt", "ods", "odp",
-    "csv", "tsv", "epub", "mobi", "iso", "img", "bin", "crx", "xpi",
-    "mp4", "mov", "m4v", "mkv", "avi", "webm", "mp3", "m4a", "wav", "flac",
+    // 安装包/可执行/脚本
+    "apk", "aab", "xapk", "apks", "ipa", "dmg", "pkg", "exe", "msi", "deb",
+    "rpm", "appimage", "flatpak", "snap", "cab", "jar", "war", "ear",
+    "vsix", "nupkg", "whl", "gem", "crx", "xpi", "bat", "cmd", "sh", "ps1",
+    // 压缩/镜像
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "lz4",
+    "lzma", "arj", "lzh", "ace", "iso", "img", "bin", "cue", "nrg", "dsk",
+    "vmdk", "vdi", "qcow2", "toast",
+    // 文档/电子书/办公
+    "xlsx", "xls", "xlsm", "xlsb", "xltx", "xlt", "docx", "doc", "docm",
+    "pptx", "ppt", "pptm", "potx", "odt", "ods", "odp", "ott", "ots", "otp",
+    "rtf", "pages", "numbers", "key", "csv", "tsv", "epub", "mobi", "azw",
+    "azw3", "fb2", "chm", "djvu", "vsd", "vsdx", "pub", "wps", "et", "dps",
+    "ofd", "xps", "oxps", "tex", "db", "sqlite", "sqlite3", "mdb", "accdb",
+    "bak", "ipynb",
+    // 音视频/字幕
+    "mp4", "mov", "m4v", "mkv", "avi", "webm", "wmv", "flv", "f4v", "mpg",
+    "mpeg", "ts", "m2ts", "vob", "3gp", "rm", "rmvb", "asf", "ogv",
+    "mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "wma", "aiff",
+    "alac", "mid", "midi", "amr", "srt", "ass", "vtt",
+    // 图片原图/设计源文件/三维（可预览的 jpg/png 等不入表）
+    "heic", "heif", "tiff", "tif", "raw", "dng", "cr2", "cr3", "nef",
+    "arw", "orf", "rw2", "jxl", "psd", "ai", "eps", "sketch", "fig", "xd",
+    "indd", "cdr", "dwg", "dxf", "step", "stp", "iges", "igs", "stl",
+    "obj", "fbx", "blend", "ico", "cur", "icns",
+    // 字体
+    "ttf", "otf", "woff", "woff2", "eot", "fon",
+    // 证书/密钥/描述文件
+    "pem", "crt", "cer", "der", "p12", "pfx", "keystore", "jks", "key",
+    "pub", "asc", "gpg", "pgp", "mobileprovision", "provisionprofile",
+    "csr", "crl", "p7b", "p7c",
+    // 数据/模型包
+    "parquet", "feather", "pkl", "pickle", "mat", "h5", "hdf5", "npz",
+    "npy", "onnx", "pt", "pth", "safetensors", "gguf", "torrent",
   ]
   static func isDownloadExtension(_ url: URL?) -> Bool {
     guard let url else { return false }
@@ -308,9 +340,26 @@ enum HQDownloadRoute {
   static func destination(for download: WKDownload, response: URLResponse,
                           suggestedFilename: String) -> URL {
     var name = suggestedFilename
-    if (name as NSString).pathExtension.isEmpty,
-       let ext = response.url?.pathExtension, !ext.isEmpty {
-      name += "." + ext  // 服务器没给扩展名时按地址补，免得下成无后缀打不开
+    if (name as NSString).pathExtension.isEmpty {
+      // 服务器没给扩展名：先按地址补，再按 MIME 补，免得下成无后缀打不开
+      let mimeExt: [String: String] = [
+        "application/pdf": "pdf", "application/zip": "zip",
+        "application/x-apple-diskimage": "dmg",
+        "application/vnd.android.package-archive": "apk",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+        "application/msword": "doc", "application/vnd.ms-excel": "xls",
+        "application/vnd.ms-powerpoint": "ppt", "text/csv": "csv",
+        "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic",
+        "video/mp4": "mp4", "audio/mpeg": "mp3",
+      ]
+      if let ext = response.url?.pathExtension, !ext.isEmpty {
+        name += "." + ext
+      } else if let mime = response.mimeType?.lowercased(),
+                let ext = mimeExt[mime] {
+        name += "." + ext
+      }
     }
     let url = HQDownloadBridge.uniqueDestination(name)
     destinations[ObjectIdentifier(download)] = url
@@ -323,13 +372,21 @@ enum HQDownloadRoute {
           size > 0 else {
       return "⚠️ 下载结束但文件为空或没落盘，请重试"
     }
-    let sizeText = size < 1024 ? "\(size) B"
-      : String(format: "%.1f KB", Double(size) / 1024)
-    return "✅ 下载完成：\(url.lastPathComponent)（\(sizeText)），已保存到总部 Documents/Downloads/"
+    return "✅ 下载完成：\(url.lastPathComponent)（\(HQFileSize.format(size))），已保存到总部 Documents/Downloads/"
   }
   static func failed(_ download: WKDownload, _ error: Error) -> String {
-    destinations.removeValue(forKey: ObjectIdentifier(download))
+    // 失败/取消删残片，不留半截文件冒充下载成品占空间
+    let url = destinations.removeValue(forKey: ObjectIdentifier(download))
+    if let url { try? FileManager.default.removeItem(at: url) }
+    if (error as NSError).code == NSURLErrorCancelled {
+      return "已取消下载" + (url.map { "：\($0.lastPathComponent)" } ?? "")
+    }
     return "⚠️ 下载失败：" + error.localizedDescription
+  }
+  /// 接管一个 WKDownload：进度中心作 delegate（页面关掉下载与进度不丢，
+  /// 完成/失败仍回调原页面提示），三处 WebView 共用。
+  static func track(_ download: WKDownload, onNotice: ((String) -> Void)?) {
+    HQDownloadProgressCenter.shared.begin(download, onNotice: onNotice)
   }
   /// blob/data 与 http a[download] 的统一处理（含外域确认）。
   /// startHTTP 由所在容器提供（用自己的 WKWebView startDownload，保登录态/隔离仓）。
@@ -370,6 +427,110 @@ enum HQDownloadRoute {
       confirmExternal(host: pageURL?.host ?? "未知来源", name: name) {
         onNotice?(HQDownloadBridge.save(name: name, data: data))
       }
+    }
+  }
+}
+// 下载进度中心：WKDownload.progress KVO 实时进度 + 取消。旧版下载全程无
+// 进度无取消，大文件点了只能干等、不知道死活。中心持有 download 与
+// observation 直到结束，页面关闭不丢下载；进度条悬浮在三处网页容器底部。
+final class HQDownloadProgressCenter: NSObject, ObservableObject, WKDownloadDelegate {
+  static let shared = HQDownloadProgressCenter()
+  struct Item: Identifiable {
+    let id: ObjectIdentifier
+    var name: String
+    var done: Int64 = 0
+    var total: Int64 = 0  // ≤0 为总量未知，只显已下载量
+    var fraction: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
+  }
+  @Published private(set) var items: [Item] = []
+  private var downloads: [ObjectIdentifier: WKDownload] = [:]
+  private var observations: [ObjectIdentifier: NSKeyValueObservation] = [:]
+  private var notices: [ObjectIdentifier: ((String) -> Void)?] = [:]
+
+  func begin(_ download: WKDownload, onNotice: ((String) -> Void)?) {
+    let id = ObjectIdentifier(download)
+    download.delegate = self
+    downloads[id] = download
+    notices[id] = onNotice
+    let name = download.originalRequest?.url?.lastPathComponent ?? "下载文件"
+    items.append(Item(id: id, name: name.isEmpty ? "下载文件" : name))
+    observations[id] = download.progress.observe(
+      \.fractionCompleted, options: [.initial, .new]) { [weak self] progress, _ in
+      let done = progress.completedUnitCount
+      let total = progress.totalUnitCount
+      DispatchQueue.main.async { self?.update(id: id, done: done, total: total) }
+    }
+  }
+  private func update(id: ObjectIdentifier, done: Int64, total: Int64) {
+    guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+    // 只在百分比或已下载量（≥64KB 步进）变化时刷 UI，防高频 KVO 抖动
+    let old = items[i]
+    let pctChanged = old.fraction.map { Int($0 * 100) }
+      != (total > 0 ? Int(min(1, Double(done) / Double(total)) * 100) : nil)
+    guard pctChanged || abs(done - old.done) >= 64 * 1024 || total != old.total
+    else { return }
+    items[i].done = done; items[i].total = total
+  }
+  func cancel(_ id: ObjectIdentifier) {
+    downloads[id]?.cancel { _ in }  // 残片删除与取消文案走 didFailWithError
+  }
+  private func end(_ download: WKDownload) -> ((String) -> Void)? {
+    let id = ObjectIdentifier(download)
+    observations[id]?.invalidate(); observations[id] = nil
+    downloads[id] = nil
+    items.removeAll { $0.id == id }
+    return notices.removeValue(forKey: id) ?? nil
+  }
+  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                suggestedFilename: String,
+                completionHandler: @escaping (URL?) -> Void) {
+    let url = HQDownloadRoute.destination(
+      for: download, response: response, suggestedFilename: suggestedFilename)
+    if let i = items.firstIndex(where: { $0.id == ObjectIdentifier(download) }) {
+      items[i].name = url.lastPathComponent
+    }
+    completionHandler(url)
+  }
+  func downloadDidFinish(_ download: WKDownload) {
+    end(download)?(HQDownloadRoute.finished(download))
+  }
+  func download(_ download: WKDownload, didFailWithError error: Error,
+                resumeData: Data?) {
+    end(download)?(HQDownloadRoute.failed(download, error))
+  }
+}
+struct HQDownloadProgressOverlay: View {
+  @ObservedObject private var center = HQDownloadProgressCenter.shared
+  var body: some View {
+    if !center.items.isEmpty {
+      VStack(spacing: 8) {
+        ForEach(center.items) { item in
+          HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text("正在下载 \(item.name)")
+                .font(.system(size: 13 * HQ_FS(), weight: .semibold))
+                .foregroundColor(HQ_TEXT).lineLimit(1)
+              if let f = item.fraction {
+                ProgressView(value: f).tint(HQ_ACCENT)
+                Text("\(Int(f * 100))% · \(HQFileSize.format(item.done)) / \(HQFileSize.format(item.total))")
+                  .font(.system(size: 12 * HQ_FS())).foregroundColor(HQ_TEXT.opacity(0.7))
+              } else {
+                ProgressView().tint(HQ_ACCENT)
+                Text("已下载 \(HQFileSize.format(item.done))（总量未知）")
+                  .font(.system(size: 12 * HQ_FS())).foregroundColor(HQ_TEXT.opacity(0.7))
+              }
+            }
+            Spacer()
+            Button("取消") { center.cancel(item.id) }
+              .foregroundColor(HQ_ACCENT)
+              .font(.system(size: 14 * HQ_FS(), weight: .semibold))
+          }
+        }
+      }
+      .padding(14).background(HQ_BG1.opacity(0.96)).cornerRadius(16)
+      .overlay(RoundedRectangle(cornerRadius: 16).stroke(HQ_GOLD.opacity(0.4), lineWidth: 1))
+      .padding(.horizontal, 14).padding(.bottom, 14)
+      .shadow(radius: 8)
     }
   }
 }
@@ -438,7 +599,7 @@ struct HQWebView: UIViewRepresentable {
   }
   static func dismantleUIView(_ w: WKWebView, coordinator: Coord) { HQCurrentWeb.release(w) }
   func makeCoordinator() -> Coord { Coord() }
-  class Coord: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+  class Coord: NSObject, WKNavigationDelegate, WKUIDelegate,
                WKScriptMessageHandler, UIDocumentPickerDelegate {
     var onLoaded: (() -> Void)?
     var onExternal: ((URL) -> Void)?
@@ -509,20 +670,12 @@ struct HQWebView: UIViewRepresentable {
                              onNotice: onNotice, handler: decisionHandler)
     }
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction,
-                 didBecome download: WKDownload) { download.delegate = self }
+                 didBecome download: WKDownload) {
+      HQDownloadRoute.track(download, onNotice: onNotice)
+    }
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse,
-                 didBecome download: WKDownload) { download.delegate = self }
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
-                  suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-      completionHandler(HQDownloadRoute.destination(
-        for: download, response: response, suggestedFilename: suggestedFilename))
-    }
-    func downloadDidFinish(_ download: WKDownload) {
-      onNotice?(HQDownloadRoute.finished(download))
-    }
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-      onNotice?(HQDownloadRoute.failed(download, error))
+                 didBecome download: WKDownload) {
+      HQDownloadRoute.track(download, onNotice: onNotice)
     }
     func userContentController(_ controller: WKUserContentController,
                                didReceive message: WKScriptMessage) {
@@ -531,8 +684,11 @@ struct HQWebView: UIViewRepresentable {
         guard let w = self?.webView else {
           self?.onNotice?("⚠️ 页面已关闭，下载未开始，请重新点一次"); return
         }
-        w.startDownload(using: URLRequest(url: u)) { dl in dl.delegate = self }
-        self?.onNotice?("正在下载 \(u.lastPathComponent)…")
+        // 进度走底部悬浮条，不再弹「正在下载」alert 挡页面
+        let notice = self?.onNotice
+        w.startDownload(using: URLRequest(url: u)) { dl in
+          HQDownloadRoute.track(dl, onNotice: notice)
+        }
       }
     }
     // 上传：系统文件面板，选完回填页面（绑当前页，不串页）
@@ -540,6 +696,9 @@ struct HQWebView: UIViewRepresentable {
     func webView(_ w: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping ([URL]?) -> Void) {
+      // 上一次上传回调还没回就来了新请求：先回 nil 结掉旧的，不覆盖丢失
+      // （旧 completionHandler 永不调用会让页面上传控件挂死）
+      pendingUpload?(nil)
       pendingUpload = completionHandler
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item],
                                                   asCopy: true)
@@ -549,7 +708,12 @@ struct HQWebView: UIViewRepresentable {
         .compactMap { $0 as? UIWindowScene }.first?.windows.first?.rootViewController
       var top = root
       while let presented = top?.presentedViewController { top = presented }
-      top?.present(picker, animated: true)
+      if let top {
+        top.present(picker, animated: true)
+      } else {
+        pendingUpload?(nil); pendingUpload = nil
+        onNotice?("⚠️ 文件选择面板没打开，请再点一次上传")
+      }
     }
     func documentPicker(_ controller: UIDocumentPickerViewController,
                         didPickDocumentsAt urls: [URL]) {
@@ -684,6 +848,7 @@ struct HQWebPage: View {
         Spacer(); Text("地址无效").foregroundColor(.gray); Spacer()
       }
     }
+    .overlay(alignment: .bottom) { HQDownloadProgressOverlay() }
     .alert("提示", isPresented: Binding(get: { !authMsg.isEmpty }, set: { if !$0 { authMsg = "" } })) {
       Button("好") { authMsg = "" }
     } message: { Text(authMsg) }
@@ -1263,7 +1428,7 @@ enum HQFaceAuth {
     }
   }
 }
-class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
+class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate,
                    WKScriptMessageHandler {
   var onFinish: ((URL?) -> Void)?
   var onExternal: ((URL) -> Void)?
@@ -1322,20 +1487,12 @@ class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
                            onNotice: onNotice, handler: decisionHandler)
   }
   func webView(_ w: WKWebView, navigationAction: WKNavigationAction,
-               didBecome download: WKDownload) { download.delegate = self }
+               didBecome download: WKDownload) {
+    HQDownloadRoute.track(download, onNotice: onNotice)
+  }
   func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse,
-               didBecome download: WKDownload) { download.delegate = self }
-  func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
-                suggestedFilename: String,
-                completionHandler: @escaping (URL?) -> Void) {
-    completionHandler(HQDownloadRoute.destination(
-      for: download, response: response, suggestedFilename: suggestedFilename))
-  }
-  func downloadDidFinish(_ download: WKDownload) {
-    onNotice?(HQDownloadRoute.finished(download))
-  }
-  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-    onNotice?(HQDownloadRoute.failed(download, error))
+               didBecome download: WKDownload) {
+    HQDownloadRoute.track(download, onNotice: onNotice)
   }
   // blob/data/a[download] 下载桥（旧版切号容器没注入，点了静默没反应）
   func userContentController(_ controller: WKUserContentController,
@@ -1345,8 +1502,10 @@ class HQSwitchNav: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
       guard let w = self?.webView else {
         self?.onNotice?("⚠️ 页面已关闭，下载未开始，请重新点一次"); return
       }
-      w.startDownload(using: URLRequest(url: u)) { dl in dl.delegate = self }
-      self?.onNotice?("正在下载 \(u.lastPathComponent)…")
+      let notice = self?.onNotice
+      w.startDownload(using: URLRequest(url: u)) { dl in
+        HQDownloadRoute.track(dl, onNotice: notice)
+      }
     }
   }
   // 新窗口：只响应用户点按，白名单内本槽加载（登录态仍在该槽隔离仓），
@@ -1767,6 +1926,7 @@ struct HQSwitchPage: View {
         }, uniquingKeysWith: { a, _ in a })
       }
     }
+    .overlay(alignment: .bottom) { HQDownloadProgressOverlay() }
     .alert("提示", isPresented: Binding(get: { !fillMsg.isEmpty }, set: { if !$0 { fillMsg = "" } })) { Button("好") { fillMsg = "" } } message: { Text(fillMsg) }
     .sheet(isPresented: $showChama, onDismiss: {
       // 查码页关后恢复切号页指针，防后续填码落到查码页
@@ -2316,6 +2476,7 @@ struct HQRepoPage: View {
                   onNotice: { notice = $0 }, onWebView: { webView = $0 })
       }
     }
+    .overlay(alignment: .bottom) { HQDownloadProgressOverlay() }
     .alert("提示", isPresented: Binding(get: { !notice.isEmpty },
                                         set: { if !$0 { notice = "" } })) {
       Button("好") { notice = "" }
@@ -2475,6 +2636,7 @@ struct HQRecordsPage: View {
       HQRainNotify.ensureScheduled()
       HQWebPool.prewarm()
       DispatchQueue.global(qos: .utility).async {
+        HQTempCleanup.cleanupExpired()  // 启动清 >24 小时旧导出临时文件
         HQSpotlight.indexAll()
         _ = HQTaskStore.pending()
       }

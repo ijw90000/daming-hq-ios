@@ -1170,10 +1170,12 @@ struct XZBCameraPicker: UIViewControllerRepresentable {
     picker.delegate = context.coordinator
     return picker
   }
-  func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+  func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {
+    context.coordinator.parent = self  // 回调闭包随最新视图刷新，不串旧 onImage
+  }
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    let parent: XZBCameraPicker
+    var parent: XZBCameraPicker
     init(_ parent: XZBCameraPicker) { self.parent = parent }
     func imagePickerController(_ picker: UIImagePickerController,
                                didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
