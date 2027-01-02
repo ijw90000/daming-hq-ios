@@ -773,6 +773,56 @@ struct HQGroupPhoto: Identifiable {
     (memberCount > 0 ? "\(memberCount)姐妹合照" : "姐妹合照") + suffix
   }
 }
+
+// ---------- 27 姐妹大合照两版横屏（首页显眼位，点开大图）----------
+// 原图待晴晴直链到位后上传 dm.vi.gs/group/group27-wide-a.webp 与
+// group27-wide-b.webp 即自动显示；到位前回退现有横屏合照占位不空白。
+struct HQGroupPhotoHeroSection: View {
+  var memberCount: Int = 0
+  static let photos = [
+    HQGroupPhoto(id: "group27-wide-a", suffix: "横屏一"),
+    HQGroupPhoto(id: "group27-wide-b", suffix: "横屏二"),
+  ]
+  static let fallbacks = ["group5-wide", "group1-horizontal"]
+  @State private var viewing: HQGroupPhoto?
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      hqTitle((memberCount > 0 ? "\(memberCount)姐妹大合照" : "姐妹大合照"))
+      hqSmall("两版横屏合照，点图看大图", 0.55)
+      ForEach(Array(Self.photos.enumerated()), id: \.element.id) { idx, ph in
+        Button { viewing = ph } label: {
+          HQGroupPhotoHeroThumb(photo: ph, fallbackId: Self.fallbacks[idx], memberCount: memberCount)
+        }.buttonStyle(.plain)
+      }
+    }
+    .fullScreenCover(item: $viewing) { ph in HQGroupPhotoViewer(photo: ph, memberCount: memberCount) }
+  }
+}
+struct HQGroupPhotoHeroThumb: View {
+  let photo: HQGroupPhoto; let fallbackId: String; var memberCount: Int = 0
+  @State private var img: UIImage?
+  var body: some View {
+    ZStack {
+      if let img {
+        Image(uiImage: img).resizable().scaledToFill()
+      } else if let local = HQPhotoCache.thumb(fallbackId, maxWidth: 960) {
+        Image(uiImage: local).resizable().scaledToFill()
+      } else {
+        HQ_CARD; ProgressView().tint(HQ_GOLD)
+      }
+    }
+    .frame(maxWidth: .infinity).frame(height: 210).clipped().cornerRadius(18)
+    .overlay(alignment: .bottomLeading) {
+      Text(photo.title(memberCount: memberCount)).font(.system(size: 13 * HQ_FS(), weight: .semibold))
+        .foregroundColor(.white).padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Color.black.opacity(0.45)).cornerRadius(10).padding(10)
+    }
+    .task(id: photo.id) {
+      img = await HQRemoteImageCache.load(photo.url, maxSide: 1280)
+      if img == nil { img = await HQRemoteImageCache.load("https://dm.vi.gs/group/\(fallbackId).webp", maxSide: 1280) }
+    }
+  }
+}
 struct HQGroupPhotosSection: View {
   var memberCount: Int = 0
   static let photos = [
