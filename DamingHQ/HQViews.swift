@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 let HQ_NAVY = Color(red: 0.106, green: 0.208, blue: 0.451)
 let HQ_DARK = Color(red: 0.024, green: 0.051, blue: 0.133)
 let HQ_GOLD = Color(red: 0.831, green: 0.686, blue: 0.216)
-let HQ_VERSION = "1.11.1"
+let HQ_VERSION = "1.11.2"
 let HQ_LOGO = ["zc":"ZCIcon","fu":"FUIcon","ku":"logo-ku","so":"logo-so","jk":"logo-jk","bl":"logo-bl","fy":"logo-fy","lk":"logo-lk","fs":"logo-fs","zb":"logo-zb","mx":"logo-mx","dh":"logo-dh","dj":"logo-dj","m":"logo-m","tools":"logo-tools","records":"logo-records","chama":"logo-chama","switch":"logo-muse"]
 // 主题：0深蓝金 1浅色 2深色；字体缩放存本机
 // 主题/字号内存缓存：body 里九百处调用不再每次读 UserDefaults；设置变更经通知刷新缓存即时生效
@@ -1054,6 +1054,8 @@ struct HQHome: View {
         HQOfficeSection(store: align)
         // 姐妹互联 4 张合照（点看大图，与成员页同组件同源）
         HQGroupPhotosSection(memberCount: align.team?.members.count ?? 0)
+        // 远程模块：入口/页面/数据服务端清单控制，新增修改模块免更新 App（主人新规）
+        HQRemoteModulesSection(store: align)
         TextField("搜索产品/空间/仓", text: $query)
           .padding(12).background(Color.white.opacity(0.1)).cornerRadius(12).foregroundColor(HQ_TEXT)
         HQPlusCard { p in open = p }
