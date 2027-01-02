@@ -767,7 +767,8 @@ enum HQRemoteImageCache {
 }
 struct HQGroupPhoto: Identifiable {
   let id: String; let suffix: String
-  var url: String { "https://dm.vi.gs/group/\(id).webp" }
+  var remoteURL: String? = nil
+  var url: String { remoteURL ?? "https://dm.vi.gs/group/\(id).webp" }
   // 标题人数按 team.json 成员数动态生成，不写死（现 27 人，照片为早期合照）
   func title(memberCount: Int) -> String {
     (memberCount > 0 ? "\(memberCount)姐妹合照" : "姐妹合照") + suffix
@@ -777,6 +778,31 @@ struct HQGroupPhoto: Identifiable {
 // ---------- 27 姐妹大合照两版横屏（首页显眼位，点开大图）----------
 // 原图待晴晴直链到位后上传 dm.vi.gs/group/group27-wide-a.webp 与
 // group27-wide-b.webp 即自动显示；到位前回退现有横屏合照占位不空白。
+
+// 合照远程清单：换图/加图只换 dm.vi.gs 服务端文件与 manifest，App 免发版。
+// 清单 https://dm.vi.gs/group/manifest.json 格式：
+// {"version":1,"photos":[{"id":"group27-wide-a","title":"横屏一","url":"https://dm.vi.gs/group/group27-wide-a.webp","hero":true}]}
+// hero=true 的前两张进首页显眼位，全部进姐妹互联横滑；拉取失败/清单缺失回退包内默认清单。
+enum HQGroupPhotoManifest {
+  static let manifestURL = "https://dm.vi.gs/group/manifest.json"
+  struct Item: Decodable { let id: String; let title: String?; let url: String?; let hero: Bool? }
+  struct Doc: Decodable { let version: Int?; let photos: [Item] }
+  static func load() async -> [HQGroupPhoto]? {
+    guard let u = URL(string: manifestURL) else { return nil }
+    var req = URLRequest(url: u); req.timeoutInterval = 15
+    req.cachePolicy = .reloadIgnoringLocalCacheData
+    guard let (d, r) = try? await URLSession.shared.data(for: req),
+          (r as? HTTPURLResponse)?.statusCode == 200,
+          let doc = try? JSONDecoder().decode(Doc.self, from: d),
+          !doc.photos.isEmpty else { return nil }
+    let photos = doc.photos.compactMap { it -> HQGroupPhoto? in
+      guard !it.id.isEmpty else { return nil }
+      if let url = it.url, !(url.hasPrefix("https://dm.vi.gs/")) { return nil }
+      return HQGroupPhoto(id: it.id, suffix: it.title ?? "", remoteURL: it.url)
+    }
+    return photos.isEmpty ? nil : photos
+  }
+}
 struct HQGroupPhotoHeroSection: View {
   var memberCount: Int = 0
   static let photos = [
@@ -785,17 +811,19 @@ struct HQGroupPhotoHeroSection: View {
   ]
   static let fallbacks = ["group5-wide", "group1-horizontal"]
   @State private var viewing: HQGroupPhoto?
+  @State private var photos: [HQGroupPhoto] = HQGroupPhotoHeroSection.photos
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       hqTitle((memberCount > 0 ? "\(memberCount)姐妹大合照" : "姐妹大合照"))
       hqSmall("两版横屏合照，点图看大图", 0.55)
-      ForEach(Array(Self.photos.enumerated()), id: \.element.id) { idx, ph in
+      ForEach(Array(photos.enumerated()), id: \.element.id) { idx, ph in
         Button { viewing = ph } label: {
-          HQGroupPhotoHeroThumb(photo: ph, fallbackId: Self.fallbacks[idx], memberCount: memberCount)
+          HQGroupPhotoHeroThumb(photo: ph, fallbackId: Self.fallbacks[min(idx, Self.fallbacks.count - 1)], memberCount: memberCount)
         }.buttonStyle(.plain)
       }
     }
     .fullScreenCover(item: $viewing) { ph in HQGroupPhotoViewer(photo: ph, memberCount: memberCount) }
+    .task { if let m = await HQGroupPhotoManifest.load() { photos = Array(m.prefix(2)) } }
   }
 }
 struct HQGroupPhotoHeroThumb: View {
@@ -832,13 +860,14 @@ struct HQGroupPhotosSection: View {
     HQGroupPhoto(id: "group2-vertical", suffix: "四"),
   ]
   @State private var viewing: HQGroupPhoto?
+  @State private var photos: [HQGroupPhoto] = HQGroupPhotosSection.photos
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       hqTitle("姐妹互联")
       hqSmall("姐妹大合照（与 dm.vi.gs 发布页同源，点图看大图）", 0.55)
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(spacing: 12) {
-          ForEach(Self.photos) { ph in
+          ForEach(photos) { ph in
             Button { viewing = ph } label: { HQGroupPhotoThumb(photo: ph, memberCount: memberCount) }
               .buttonStyle(.plain)
           }
@@ -846,6 +875,7 @@ struct HQGroupPhotosSection: View {
       }
     }
     .fullScreenCover(item: $viewing) { ph in HQGroupPhotoViewer(photo: ph, memberCount: memberCount) }
+    .task { if let m = await HQGroupPhotoManifest.load() { photos = m } }
   }
 }
 struct HQGroupPhotoThumb: View {
