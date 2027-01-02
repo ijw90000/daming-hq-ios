@@ -394,7 +394,7 @@ struct ZCSettingsView: View {
             NavigationLink(destination: ZCDataMgmtView()) {
               ZCoutlineBtn("🗂️ 数据管理（导出 / 导入 / 备份还原）›")
             }
-            Button { note = "在线更新检查暂未接入：当前版本 11.97（库存总量与安卓对齐）；iOS 新包由管理员发布后安装" } label: {
+            Button { note = "在线更新检查暂未接入：当前版本 11.98（出库选规格×货架、库存总量与安卓对齐）；iOS 新包由管理员发布后安装" } label: {
               ZCoutlineBtn("🔄 检查新版本（暂未接入）")
             }
             NavigationLink(destination: ZCDevicesView()) { ZCoutlineBtn("📱 登录设备（多设备同时在线）›") }
@@ -774,12 +774,12 @@ struct ZCIntakeGuideView: View {
 struct ZCAboutView: View {
   var body: some View {
     List {
-      Section("大明智仓管家 v11.97") {
+      Section("大明智仓管家 v11.98") {
         Text("物资档案、仓库档案、出入库点验、调拨、废旧处理、工具借还、药品领用、库存盘点、台账查询与多端云同步，与安卓版同一云端数据。")
           .font(.system(size: 14))
       }
       Section("更新日志") {
-        Text("v11.97：库存总量与安卓对齐（重演去钳位、出库按可用量扣、已删仓守卫、盘点/调拨/清除逐行等价）。v11.96：规格库存对齐安卓（台账剩余/规格库存/剩余可借按本行规格、货位显示、启动自动同步、业务选规格、低库存分规格预警、登录设备与配对批准、云端任务密钥管理）。")
+        Text("v11.98：出库/领用/工具借出按规格×货架拆行多选，每行带该货架库存、分别填量，超该货架库存拦下；单货架保持简单，入库不变。v11.97：库存总量与安卓对齐（重演去钳位、出库按可用量扣、已删仓守卫、盘点/调拨/清除逐行等价）。v11.96：规格库存对齐安卓（台账剩余/规格库存/剩余可借按本行规格、货位显示、启动自动同步、业务选规格、低库存分规格预警、登录设备与配对批准、云端任务密钥管理）。")
           .font(.system(size: 14))
         Text("v11.94：AI 库存预测。v11.93：与安卓同云端数据、用户管理与备忘录。")
           .font(.system(size: 14)).foregroundColor(.secondary)

@@ -432,12 +432,38 @@ struct ZCPickItem: Identifiable {
   var location: String = ""
   var qty: Double { let v = Double(qtyText) ?? 0; return v.isFinite ? v : 0 }
 }
+// 已选清单的规格×货架键集合（选择器标「已在清单」、防同格重复加行）
+@MainActor func ZCpickShelfKeys(_ s: ZCStore, _ items: [ZCPickItem]) -> Set<String> {
+  Set(items.map { item in
+    let m = s.materialsByUuid()[item.matUuid]
+    let key = item.specUuid.isEmpty ? s.specKeyOf(m?["spec"]?.s ?? "") : item.specUuid
+    return ZCshelfNeedKey(mat: item.matUuid, spec: key, wh: item.wh)
+  })
+}
+// 同规格另一货架：找该规格下一个有量且未在清单的货架，拆一行加入；没有则提示
+@MainActor func ZCaddAnotherShelf(_ s: ZCStore, items: inout [ZCPickItem], like item: ZCPickItem) -> String {
+  let m = s.materialsByUuid()[item.matUuid]
+  let key = item.specUuid.isEmpty ? s.specKeyOf(m?["spec"]?.s ?? "") : item.specUuid
+  let whNames = Dictionary(uniqueKeysWithValues:
+    s.warehouses.map { ($0["uuid"]?.s ?? "", $0["name"]?.s ?? "") })
+  let shelves = ZCshelfStocks(byWh: s.specCells()[item.matUuid]?[key] ?? [:], whNames: whNames)
+  let taken = ZCpickShelfKeys(s, items)
+  guard let next = shelves.first(where: {
+    !taken.contains(ZCshelfNeedKey(mat: item.matUuid, spec: key, wh: $0.wh))
+  }) else { return "该规格没有其他有库存的货架了" }
+  var copy = item
+  copy.id = UUID(); copy.wh = next.wh; copy.qtyText = ""
+  items.append(copy)
+  return ""
+}
 // 已选行编辑器：名称/规格★/档案位置/各仓库存/仓库/数量/删除
 struct ZCPickItemRow: View {
   @EnvironmentObject var s: ZCStore
   @Binding var item: ZCPickItem
   var sc: [String:[String:[String:Double]]]
   var showLocation: Bool = false
+  var outbound: Bool = false        // 出库/领用/借出：行带货架+该货架库存，超量即时拦提示
+  var onAddShelf: (() -> Void)? = nil  // 同规格再加一个货架行（多货架拆行）
   var onDelete: () -> Void
   var body: some View {
     let mat = s.materialsByUuid()[item.matUuid]
@@ -455,6 +481,18 @@ struct ZCPickItemRow: View {
                                item.specUuid.isEmpty ? s.specKeyOf(m["spec"]?.s ?? "") : item.specUuid,
                                sc, ZCunitOf(spec, m)))
               .font(.system(size: 13)).foregroundColor(Color.dmBlue)
+            if outbound {
+              let key = item.specUuid.isEmpty ? s.specKeyOf(m["spec"]?.s ?? "") : item.specUuid
+              let shelfQty = s.specAt(item.matUuid, key, item.wh, sc)
+              Text("货架 \(s.whName(item.wh).isEmpty ? "未选" : s.whName(item.wh))"
+                   + " · 该货架库存 \(ZCfmtQ(shelfQty))\(ZCunitOf(spec, m))"
+                   + " · 规格总库存 \(ZCfmtQ(s.specTotal(item.matUuid, key, sc)))\(ZCunitOf(spec, m))")
+                .font(.system(size: 13, weight: .semibold)).foregroundColor(Color.dmText)
+              if item.qty > 0 && ZCshelfOverQty(need: item.qty, stock: shelfQty) {
+                Text("⚠ 超过该货架库存 \(ZCfmtQ(shelfQty))\(ZCunitOf(spec, m))，最多出 \(ZCfmtQ(max(0, shelfQty)))\(ZCunitOf(spec, m))，提交会被拦下")
+                  .font(.system(size: 13, weight: .semibold)).foregroundColor(Color.dmRed)
+              }
+            }
           }
         }
         Spacer()
@@ -465,10 +503,16 @@ struct ZCPickItemRow: View {
         }.buttonStyle(.plain)
       }
       HStack(spacing: 10) {
-        Picker("仓库", selection: $item.wh) {
-          Text("请选择仓库").tag("")
+        Picker(outbound ? "货架" : "仓库", selection: $item.wh) {
+          Text(outbound ? "请选择货架" : "请选择仓库").tag("")
           ForEach(Array(s.warehousesByName.enumerated()), id: \.offset) { _, w in
-            Text(w["name"]?.s ?? "").tag(w["uuid"]?.s ?? "")
+            if outbound, let m = mat {
+              let key = item.specUuid.isEmpty ? s.specKeyOf(m["spec"]?.s ?? "") : item.specUuid
+              let q = s.specAt(item.matUuid, key, w["uuid"]?.s ?? "", sc)
+              Text("\(w["name"]?.s ?? "")（库存 \(ZCfmtQ(q))）").tag(w["uuid"]?.s ?? "")
+            } else {
+              Text(w["name"]?.s ?? "").tag(w["uuid"]?.s ?? "")
+            }
           }
         }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
         HStack(spacing: 4) {
@@ -482,6 +526,12 @@ struct ZCPickItemRow: View {
         TextField("位置（货位，可空随档案）", text: $item.location)
           .textFieldStyle(.roundedBorder)
       }
+      if outbound, let onAddShelf {
+        Button { onAddShelf() } label: {
+          Text("+ 同规格从另一货架出（拆一行分别填数量）")
+            .font(.system(size: 13)).foregroundColor(Color.dmBlue)
+        }.buttonStyle(.plain)
+      }
     }.padding(.vertical, 4)
   }
 }
@@ -492,10 +542,14 @@ struct ZCMaterialPickerView: View {
   var title: String = "添加物资"
   var medOnly: Bool = false
   var hideZeroStock: Bool = false
+  var shelfOut: Bool = false   // 出库/领用：按规格×货架拆开多选（单货架直达不拆）
+  var existingKeys: Set<String> = []  // 已在清单的 物资|规格|货架，防重复加行
+  var onPickShelf: ((ZCRow, ZCRow?, String) -> Void)? = nil
   var onPick: (ZCRow, ZCRow?) -> Void
   @Environment(\.dismiss) var dismiss
   @State var q = ""
   @State var pendingMat: ZCRow? = nil
+  @State var checkedShelf: Set<String> = []  // 规格键|货架uuid
   @State var scanMsg = ""
   var body: some View {
     let cells = s.stockCells()
@@ -511,7 +565,46 @@ struct ZCMaterialPickerView: View {
             Text(scanMsg).font(.footnote).foregroundColor(Color.dmBlue)
           }
         }
-        if let m = pendingMat {
+        if let m = pendingMat, shelfOut {
+          Section("选规格 × 货架（可多选）：\(m["name"]?.s ?? "")") {
+            Text("勾选要从哪些货架出，每个货架在清单里单独一行填数量；超该货架库存会被拦下。")
+              .font(.system(size: 13)).foregroundColor(.secondary)
+            ForEach(Array(shelfGroups(m, sc).enumerated()), id: \.offset) { _, g in
+              Text("规格 \(ZCspecDisplayName(g.spec, m))\(ZCisDefaultSpec(g.spec) ? " ★默认" : "")"
+                   + " · 总库存 \(ZCfmtQ(g.total))\(ZCunitOf(g.spec, m))")
+                .font(.system(size: 14, weight: .semibold)).foregroundColor(Color.dmText)
+              ForEach(g.shelves) { sh in
+                let ck = g.key + "|" + sh.wh
+                let inList = existingKeys.contains(
+                  ZCshelfNeedKey(mat: m["uuid"]?.s ?? "", spec: g.key, wh: sh.wh))
+                Button {
+                  if checkedShelf.contains(ck) { checkedShelf.remove(ck) }
+                  else { checkedShelf.insert(ck) }
+                } label: {
+                  HStack {
+                    Text(inList ? "✓" : (checkedShelf.contains(ck) ? "☑" : "☐"))
+                      .foregroundColor(inList ? Color.dmBlue : Color.dmText)
+                    Text("\(s.whName(sh.wh).isEmpty ? "未分仓" : s.whName(sh.wh))")
+                      .foregroundColor(Color.dmText)
+                    Spacer()
+                    Text(inList ? "已在清单" : "该货架库存 \(ZCfmtQ(sh.qty))\(ZCunitOf(g.spec, m))")
+                      .font(.system(size: 13)).foregroundColor(.secondary)
+                  }
+                }.disabled(inList)
+              }
+              if g.shelves.isEmpty {
+                Text("该规格各货架均无库存").font(.system(size: 13)).foregroundColor(.secondary)
+              }
+            }
+            Button {
+              confirmShelf(m, sc)
+            } label: {
+              Text("加入所选货架（\(checkedShelf.count) 行）")
+                .font(.system(size: 15, weight: .semibold)).foregroundColor(Color.dmBlue)
+            }.disabled(checkedShelf.isEmpty)
+            Button("← 返回重选物资") { pendingMat = nil; checkedShelf = [] }
+          }
+        } else if let m = pendingMat {
           Section("选规格：\(m["name"]?.s ?? "")") {
             ForEach(Array(s.specRows(m["uuid"]?.s ?? "").enumerated()), id: \.offset) { _, sp in
               Button {
@@ -537,9 +630,12 @@ struct ZCMaterialPickerView: View {
           }
           ForEach(Array(list.prefix(100).enumerated()), id: \.offset) { _, m in
             Button {
-              let rows = s.specRows(m["uuid"]?.s ?? "")
-              if rows.count > 1 { pendingMat = m }
-              else { onPick(m, rows.first); dismiss() }
+              if shelfOut { pickMaterialShelf(m, sc) }
+              else {
+                let rows = s.specRows(m["uuid"]?.s ?? "")
+                if rows.count > 1 { pendingMat = m }
+                else { onPick(m, rows.first); dismiss() }
+              }
             } label: {
               HStack(spacing: 10) {
                 ZCPhotoThumb(photo: s.materialPhoto(m), size: 40)
@@ -572,6 +668,56 @@ struct ZCMaterialPickerView: View {
       }
     }.navigationViewStyle(.stack)
   }
+  // 规格×货架分组：每规格一行组（总库存=各货架之和），组内列有量货架
+  func shelfGroups(_ m: ZCRow, _ sc: [String:[String:[String:Double]]])
+    -> [(spec: ZCRow?, key: String, total: Double, shelves: [ZCShelfStock])] {
+    let matUuid = m["uuid"]?.s ?? ""
+    let whNames = Dictionary(uniqueKeysWithValues:
+      s.warehouses.map { ($0["uuid"]?.s ?? "", $0["name"]?.s ?? "") })
+    let rows = s.specRows(matUuid)
+    if rows.isEmpty {
+      let key = s.specKeyOf(m["spec"]?.s ?? "")
+      // 无规格行旧数据：库存可能落在文本键或空键，两键合并按货架相加
+      var byWh: [String:Double] = [:]
+      for (k, whs) in sc[matUuid] ?? [:] where k == key || k.isEmpty {
+        for (w, q) in whs { byWh[w, default: 0] += q }
+      }
+      let shelves = ZCshelfStocks(byWh: byWh, whNames: whNames)
+      return [(nil, key, shelves.reduce(0) { $0 + $1.qty }, shelves)]
+    }
+    return rows.map { sp in
+      let key = sp["uuid"]?.s ?? ""
+      let shelves = ZCshelfStocks(byWh: sc[matUuid]?[key] ?? [:], whNames: whNames)
+      return (sp, key, s.specTotal(matUuid, key, sc), shelves)
+    }
+  }
+  // 点物资（出库）：全物资只有一个有量规格×货架格时直达加入（单货架保持简单），
+  // 多规格/多货架进多选页拆行；全零库存也进页明说，不假装能出。
+  func pickMaterialShelf(_ m: ZCRow, _ sc: [String:[String:[String:Double]]]) {
+    let groups = shelfGroups(m, sc).filter { !$0.shelves.isEmpty }
+    let cells = groups.flatMap { g in g.shelves.map { (g, $0) } }
+    if cells.count == 1, let only = cells.first {
+      let inList = existingKeys.contains(ZCshelfNeedKey(
+        mat: m["uuid"]?.s ?? "", spec: only.0.key, wh: only.1.wh))
+      if !inList {
+        if let onPickShelf { onPickShelf(m, only.0.spec, only.1.wh) }
+        else { onPick(m, only.0.spec) }
+        dismiss(); return
+      }
+    }
+    checkedShelf = []
+    pendingMat = m
+  }
+  func confirmShelf(_ m: ZCRow, _ sc: [String:[String:[String:Double]]]) {
+    var added = 0
+    for g in shelfGroups(m, sc) {
+      for sh in g.shelves where checkedShelf.contains(g.key + "|" + sh.wh) {
+        if let onPickShelf { onPickShelf(m, g.spec, sh.wh) } else { onPick(m, g.spec) }
+        added += 1
+      }
+    }
+    if added > 0 { dismiss() }
+  }
   // 扫码编码匹配：先按物资/规格编码精确匹配直接选中；匹配不到把编码填入搜索框回落文字搜索
   func handleScan(_ code: String) {
     let cells = s.stockCells()
@@ -584,6 +730,10 @@ struct ZCMaterialPickerView: View {
       if hideZeroStock && s.totalStock(m["uuid"]?.s ?? "", cells: cells) <= 0 {
         scanMsg = "扫到编码 \(code)，对应「\(m["name"]?.s ?? "")」当前无库存，已填入搜索框。"
         q = code; return
+      }
+      if shelfOut {
+        scanMsg = "已按编码匹配「\(m["name"]?.s ?? "")」，请选择规格与货架。"
+        pickMaterialShelf(m, s.specCells()); return
       }
       if let sp = hit.spec {
         onPick(m, sp); dismiss(); return
@@ -884,7 +1034,7 @@ func ZCimageSearchRank(query: UIImage, candidates: [(ZCRow, UIImage)]) -> [(mat:
   #endif
 }
 
-// 顶栏：蓝底「页面名 v11.97 账号（管理员） 退出 ⚙」
+// 顶栏：蓝底「页面名 v11.98 账号（管理员） 退出 ⚙」
 struct ZCPasswordGateView: View {
   var title: String
   var onPass: () -> Void
@@ -903,7 +1053,7 @@ struct ZCTopBar: View {
     HStack(spacing: 8) {
       Text(title).font(.system(size: 19, weight: .bold)).foregroundColor(.white).lineLimit(1)
       Spacer(minLength: 2)
-      Text("v11.97").font(.system(size: 12)).foregroundColor(.white.opacity(0.75))
+      Text("v11.98").font(.system(size: 12)).foregroundColor(.white.opacity(0.75))
       Text(s.user + (s.role == "admin" ? "（管理员）" : "")).font(.system(size: 12)).foregroundColor(.white).lineLimit(1)
       Button("退出") { s.logout() }.font(.system(size: 14)).foregroundColor(.white)
       NavigationLink(destination: ZCSettingsView()) { Text("⚙️").font(.system(size: 17)) }
@@ -1379,7 +1529,7 @@ struct ZCLoginView: View {
             Text("📞 18571090000　微信：nftscj").font(.system(size: 16)).foregroundColor(Color.dmText)
           }.padding(16).frame(maxWidth: .infinity)
             .background(Color.dmLight).padding(.top, 18)
-          Text("版本 11.97").foregroundColor(.secondary).font(.system(size: 14)).padding(.top, 26)
+          Text("版本 11.98").foregroundColor(.secondary).font(.system(size: 14)).padding(.top, 26)
           Spacer().frame(height: 30)
         }.padding(.horizontal, 30)
       }.background(Color.dmCardBg).navigationBarHidden(true)

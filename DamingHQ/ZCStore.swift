@@ -905,7 +905,7 @@ struct ZCRecycleEntry: Identifiable {
     // 值快照后后台编码+写盘+清理旧快照，主线程不做全量编码（P2）。
     var c: [String:ZCJSONValue] = [:]
     for k in colls { c[k] = .arr((collections[k] ?? []).map { .obj($0) }) }
-    let j: ZCJSONValue = .obj(["app": .str("大明智仓管家"), "version": .str("11.97"),
+    let j: ZCJSONValue = .obj(["app": .str("大明智仓管家"), "version": .str("11.98"),
                                "exportedAt": .num(Date().timeIntervalSince1970 * 1000),
                                "collections": .obj(c)])
     DispatchQueue.global(qos: .utility).async {

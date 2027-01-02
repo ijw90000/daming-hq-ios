@@ -6,8 +6,8 @@
 	<key>CFBundleName</key><string>DamingHQShare</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-	<key>CFBundleShortVersionString</key><string>1.11.2</string>
-	<key>CFBundleVersion</key><string>219</string>
+	<key>CFBundleShortVersionString</key><string>1.11.3</string>
+	<key>CFBundleVersion</key><string>220</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
 	<key>NSExtension</key>
 	<dict>
@@ -22,5 +22,6 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSPhotoLibraryAddUsageDescription</key><string>用于把分享进快译的图片保存到相册</string>
 </dict>
 </plist>

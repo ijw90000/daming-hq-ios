@@ -211,7 +211,7 @@ extension ZCStore {
   func exportJSON() -> String {
     var c: [String:ZCJSONValue] = [:]
     for k in colls { c[k] = .arr((collections[k] ?? []).map { .obj($0) }) }
-    let j: ZCJSONValue = .obj(["app": .str("大明智仓管家"), "version": .str("11.97"),
+    let j: ZCJSONValue = .obj(["app": .str("大明智仓管家"), "version": .str("11.98"),
                              "exportedAt": .num(Date().timeIntervalSince1970 * 1000),
                              "collections": .obj(c)])
     if let d = try? JSONEncoder().encode(j), let t = String(data: d, encoding: .utf8) { return t }
@@ -464,7 +464,7 @@ struct ZCBatchInOutView: View {
       }
       Section("批量说明") {
         Text("一次可添加多项物资，整单一起提交、共用同一单号；数量逐项填写。"
-             + (dir == "OUT" ? "出库按各规格各仓库存累计校验，任一项超库存整单不提交。" : "入库仓库逐项可选。"))
+             + (dir == "OUT" ? "出库按规格×货架拆行：选物资后勾选货架（可多选），每行填该货架出多少，超该货架库存整单不提交。" : "入库仓库逐项可选。"))
           .font(.system(size: 14)).foregroundColor(.secondary)
       }
       Section("已选物资（\(items.count) 项）") {
@@ -473,7 +473,12 @@ struct ZCBatchInOutView: View {
             .foregroundColor(.secondary)
         }
         ForEach($items) { $item in
-          ZCPickItemRow(item: $item, sc: sc, showLocation: dir == "IN") {
+          ZCPickItemRow(item: $item, sc: sc, showLocation: dir == "IN",
+                        outbound: dir == "OUT",
+                        onAddShelf: dir == "OUT" ? {
+                          let e = ZCaddAnotherShelf(s, items: &items, like: item)
+                          if !e.isEmpty { msg = e }
+                        } : nil) {
             items.removeAll { $0.id == item.id }
           }
         }
@@ -496,7 +501,10 @@ struct ZCBatchInOutView: View {
     .sheet(item: $pickSheet) { sh in
       Group {
         if sh == .picker {
-          ZCMaterialPickerView(title: "添加物资", hideZeroStock: dir == "OUT") { m, sp in
+          ZCMaterialPickerView(title: "添加物资", hideZeroStock: dir == "OUT",
+                               shelfOut: dir == "OUT",
+                               existingKeys: ZCpickShelfKeys(s, items),
+                               onPickShelf: { m, sp, wh in addItem(m, sp, wh: wh) }) { m, sp in
             addItem(m, sp)
           }.environmentObject(s)
         } else {
@@ -515,11 +523,11 @@ struct ZCBatchInOutView: View {
       }
     }
   }
-  func addItem(_ m: ZCRow, _ sp: ZCRow?) {
+  func addItem(_ m: ZCRow, _ sp: ZCRow?, wh: String = "") {
     let cells = s.stockCells()
     items.append(ZCPickItem(
       matUuid: m["uuid"]?.s ?? "", specUuid: sp?["uuid"]?.s ?? "",
-      wh: ZCdefaultWh(s, m, sp, outbound: dir == "OUT", cells: cells),
+      wh: wh.isEmpty ? ZCdefaultWh(s, m, sp, outbound: dir == "OUT", cells: cells) : wh,
       qtyText: "", location: ZCarchiveLocation(s, m, sp) == "未填"
         ? "" : ZCarchiveLocation(s, m, sp)))
     msg = ""
@@ -541,7 +549,7 @@ struct ZCBatchInOutView: View {
       guard !item.wh.isEmpty else { msg = "「\(m["name"]?.s ?? "")」请选择仓库"; return }
       if dir == "OUT" {
         let key = item.specUuid.isEmpty ? s.specKeyOf(m["spec"]?.s ?? "") : item.specUuid
-        need[item.matUuid + "|" + key + "|" + item.wh, default: 0] += item.qty
+        need[ZCshelfNeedKey(mat: item.matUuid, spec: key, wh: item.wh), default: 0] += item.qty
       }
     }
     if dir == "OUT" {
@@ -549,10 +557,12 @@ struct ZCBatchInOutView: View {
         let parts = k.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3 else { continue }
         let cur = s.specAt(parts[0], parts[1], parts[2], sc)
-        if qty > cur + 0.0005 {
+        if ZCshelfOverQty(need: qty, stock: cur) {
           let m = s.materialsByUuid()[parts[0]]
-          msg = "库存不足：「\(m?["name"]?.s ?? "")」在 \(s.whName(parts[2])) 现有 "
-            + "\(ZCfmtQ(cur))\(m?["unit"]?.s ?? "")，整单要出 \(ZCfmtQ(qty))，未提交"
+          let sp = s.specRow(forKey: parts[1], matUuid: parts[0])
+          msg = "库存不足：「\(m?["name"]?.s ?? "")」规格 \(m.map { ZCspecDisplayName(sp, $0) } ?? "")"
+            + " 在货架 \(s.whName(parts[2])) 现有 \(ZCfmtQ(cur))\(m?["unit"]?.s ?? "")，"
+            + "整单要从该货架出 \(ZCfmtQ(qty))，未提交"
           return
         }
       }
@@ -848,7 +858,10 @@ struct ZCToolCenterView: View {
     .sheet(item: $pickSheet) { sh in
       Group {
         if sh == .picker {
-          ZCMaterialPickerView(title: "添加工具", hideZeroStock: true) { m, sp in
+          ZCMaterialPickerView(title: "添加工具", hideZeroStock: true,
+                               shelfOut: true,
+                               existingKeys: ZCpickShelfKeys(s, items),
+                               onPickShelf: { m, sp, wh in addItem(m, sp, wh: wh) }) { m, sp in
             addItem(m, sp)
           }.environmentObject(s)
         } else {
@@ -887,7 +900,11 @@ struct ZCToolCenterView: View {
       Section("已选工具（\(items.count) 项）") {
         if items.isEmpty { Text("还没添加工具").foregroundColor(.secondary) }
         ForEach($items) { $item in
-          ZCPickItemRow(item: $item, sc: sc) {
+          ZCPickItemRow(item: $item, sc: sc, outbound: true,
+                        onAddShelf: {
+                          let e = ZCaddAnotherShelf(s, items: &items, like: item)
+                          if !e.isEmpty { msg = e }
+                        }) {
             items.removeAll { $0.id == item.id }
           }
         }
@@ -967,10 +984,10 @@ struct ZCToolCenterView: View {
       }
     }
   }
-  func addItem(_ m: ZCRow, _ sp: ZCRow?) {
+  func addItem(_ m: ZCRow, _ sp: ZCRow?, wh: String = "") {
     items.append(ZCPickItem(
       matUuid: m["uuid"]?.s ?? "", specUuid: sp?["uuid"]?.s ?? "",
-      wh: ZCdefaultWh(s, m, sp, outbound: true, cells: s.stockCells())))
+      wh: wh.isEmpty ? ZCdefaultWh(s, m, sp, outbound: true, cells: s.stockCells()) : wh))
     msg = ""
   }
   func submit(sc: [String:[String:[String:Double]]]) {
@@ -987,15 +1004,16 @@ struct ZCToolCenterView: View {
       guard item.qty > 0 else { msg = "「\(m["name"]?.s ?? "")」数量须大于 0"; return }
       guard !item.wh.isEmpty else { msg = "「\(m["name"]?.s ?? "")」请选择仓库"; return }
       let key = item.specUuid.isEmpty ? s.specKeyOf(m["spec"]?.s ?? "") : item.specUuid
-      need[item.matUuid + "|" + key, default: 0] += item.qty
+      need[ZCshelfNeedKey(mat: item.matUuid, spec: key, wh: item.wh), default: 0] += item.qty
     }
     for (k, qty) in need {
       let parts = k.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-      guard parts.count == 2 else { continue }
-      let avail = s.specAvailBorrow(parts[0], parts[1], sc)
-      if qty > avail + 0.0005 {
+      guard parts.count == 3 else { continue }
+      let cur = s.specAt(parts[0], parts[1], parts[2], sc)
+      if ZCshelfOverQty(need: qty, stock: cur) {
         let m = s.materialsByUuid()[parts[0]]
-        msg = "超过剩余可借：「\(m?["name"]?.s ?? "")」可借 \(ZCfmtQ(avail))\(m?["unit"]?.s ?? "")，整单未提交"
+        msg = "超过该货架可借：「\(m?["name"]?.s ?? "")」在货架 \(s.whName(parts[2])) 现有 "
+          + "\(ZCfmtQ(cur))\(m?["unit"]?.s ?? "")，整单要借 \(ZCfmtQ(qty))，未提交"
         return
       }
     }
@@ -1120,7 +1138,10 @@ struct ZCMedicineView: View {
     .sheet(item: $pickSheet) { sh in
       Group {
         if sh == .picker {
-          ZCMaterialPickerView(title: "添加药品", medOnly: true, hideZeroStock: true) { m, sp in
+          ZCMaterialPickerView(title: "添加药品", medOnly: true, hideZeroStock: true,
+                               shelfOut: true,
+                               existingKeys: ZCpickShelfKeys(s, items),
+                               onPickShelf: { m, sp, wh in addItem(m, sp, wh: wh) }) { m, sp in
             addItem(m, sp)
           }.environmentObject(s)
         } else {
@@ -1156,7 +1177,11 @@ struct ZCMedicineView: View {
       Section("已选药品（\(items.count) 项）") {
         if items.isEmpty { Text("还没添加药品（分类含药品/医药的物资）").foregroundColor(.secondary) }
         ForEach($items) { $item in
-          ZCPickItemRow(item: $item, sc: sc) {
+          ZCPickItemRow(item: $item, sc: sc, outbound: true,
+                        onAddShelf: {
+                          let e = ZCaddAnotherShelf(s, items: &items, like: item)
+                          if !e.isEmpty { msg = e }
+                        }) {
             items.removeAll { $0.id == item.id }
           }
         }
@@ -1258,10 +1283,10 @@ struct ZCMedicineView: View {
       }
     }
   }
-  func addItem(_ m: ZCRow, _ sp: ZCRow?) {
+  func addItem(_ m: ZCRow, _ sp: ZCRow?, wh: String = "") {
     items.append(ZCPickItem(
       matUuid: m["uuid"]?.s ?? "", specUuid: sp?["uuid"]?.s ?? "",
-      wh: ZCdefaultWh(s, m, sp, outbound: true, cells: s.stockCells())))
+      wh: wh.isEmpty ? ZCdefaultWh(s, m, sp, outbound: true, cells: s.stockCells()) : wh))
     msg = ""
   }
   func submit(sc: [String:[String:[String:Double]]]) {
@@ -1278,15 +1303,15 @@ struct ZCMedicineView: View {
       guard item.qty > 0 else { msg = "「\(m["name"]?.s ?? "")」数量须大于 0"; return }
       guard !item.wh.isEmpty else { msg = "「\(m["name"]?.s ?? "")」请选择仓库"; return }
       let key = item.specUuid.isEmpty ? s.specKeyOf(m["spec"]?.s ?? "") : item.specUuid
-      need[item.matUuid + "|" + key + "|" + item.wh, default: 0] += item.qty
+      need[ZCshelfNeedKey(mat: item.matUuid, spec: key, wh: item.wh), default: 0] += item.qty
     }
     for (k, qty) in need {
       let parts = k.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
       guard parts.count == 3 else { continue }
       let cur = s.specAt(parts[0], parts[1], parts[2], sc)
-      if qty > cur + 0.0005 {
+      if ZCshelfOverQty(need: qty, stock: cur) {
         let m = s.materialsByUuid()[parts[0]]
-        msg = "库存不足：「\(m?["name"]?.s ?? "")」在 \(s.whName(parts[2])) 现有 \(ZCfmtQ(cur))\(m?["unit"]?.s ?? "")，整单未提交"
+        msg = "库存不足：「\(m?["name"]?.s ?? "")」在货架 \(s.whName(parts[2])) 现有 \(ZCfmtQ(cur))\(m?["unit"]?.s ?? "")，整单要领 \(ZCfmtQ(qty))，未提交"
         return
       }
     }
