@@ -6,8 +6,8 @@
 	<key>CFBundleName</key><string>DamingHQWidget</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-	<key>CFBundleShortVersionString</key><string>1.11.3</string>
-	<key>CFBundleVersion</key><string>220</string>
+	<key>CFBundleShortVersionString</key><string>1.11.4</string>
+	<key>CFBundleVersion</key><string>221</string>
 	<key>CFBundlePackageType</key><string>XPC!</string>
 	<key>NSExtension</key>
 	<dict>

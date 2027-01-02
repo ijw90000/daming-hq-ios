@@ -1153,6 +1153,20 @@ struct ZCRootView: View {
         lastAutoTry = Date().timeIntervalSince1970
         await s.syncMerge()
       }
+      .task(id: scenePhase) {
+        // 前台 60 秒自动同步轮询（对齐安卓 WmsSync v11.98 poll60：App 开着不动也能拉到
+        // 另一端新台账）。scenePhase 非 active 时本 task 被取消/直接返回，退后台即停、
+        // 回前台重新计时；未登录 token 空跳过，busy 时跳过本轮不排队（syncPending
+        // 防重入在 syncMerge 内），失败只写 s.msg 静默不弹窗。
+        guard scenePhase == .active else { return }
+        while !Task.isCancelled {
+          try? await Task.sleep(nanoseconds: 60_000_000_000)
+          if Task.isCancelled || scenePhase != .active { break }
+          guard !s.token.isEmpty, !s.busy else { continue }
+          lastAutoTry = Date().timeIntervalSince1970
+          await s.syncMerge()
+        }
+      }
       .onChange(of: s.token) { tok in
         if tok.isEmpty { unlocked = false }  // 退出后重登须重新过隐私锁
       }
