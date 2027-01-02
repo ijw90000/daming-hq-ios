@@ -1710,3 +1710,137 @@ struct HQQuotaTab: View {
     }.buttonStyle(.plain)
   }
 }
+
+// ---------- 办公室空间（原生模块，远程清单更新免发版）----------
+// 空间 slug ban-gong-shi-kong-jian 未共享昭萱、无公开地址（2027-01-02 查
+// artifact 目录/team.json/私有仓均无），按主人原话原生融入：3D 办公室工位
+// 额度（team.json members）、派活看板（team.json tasks）、免费台账/定时任务
+// （远程清单 https://dm.vi.gs/office/manifest.json，格式见私有仓
+// ai-team/hq-office-manifest.md；清单未上线时明示空态不编造）、27 人合照区
+// （合照远程清单）。内容更新只换服务端清单，App 免发版。
+struct HQOfficeManifest: Decodable {
+  struct Row: Decodable, Identifiable {
+    var id: String { title + (detail ?? "") }
+    let title: String; let detail: String?; let status: String?
+  }
+  let version: Int?
+  let ledger: [Row]?
+  let crons: [Row]?
+  let note: String?
+  static func load() async -> HQOfficeManifest? {
+    guard let u = URL(string: "https://dm.vi.gs/office/manifest.json") else { return nil }
+    var req = URLRequest(url: u); req.timeoutInterval = 15
+    req.cachePolicy = .reloadIgnoringLocalCacheData
+    guard let (d, r) = try? await URLSession.shared.data(for: req),
+          (r as? HTTPURLResponse)?.statusCode == 200,
+          let doc = try? JSONDecoder().decode(HQOfficeManifest.self, from: d) else { return nil }
+    return doc
+  }
+}
+struct HQOfficeSection: View {
+  @ObservedObject var store: HQAlignStore
+  @State private var showFull = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        hqTitle("办公室")
+        Spacer()
+        Button("进入办公室 ›") { showFull = true }
+          .font(.system(size: 13 * HQ_FS(), weight: .semibold)).foregroundColor(HQ_GOLD)
+      }
+      HQOfficeDesks(members: store.team?.members ?? [], compact: true)
+    }
+    .sheet(isPresented: $showFull) { HQOfficePage(store: store) }
+  }
+}
+struct HQOfficeDesks: View {
+  let members: [HQAlignMember]
+  var compact: Bool = false
+  var body: some View {
+    let shown = compact ? Array(members.prefix(12)) : members
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+      ForEach(shown) { m in
+        VStack(spacing: 4) {
+          // 等距工位：桌面菱形 + 头像 + 额度条
+          ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(HQ_CARD)
+              .frame(width: 52, height: 34)
+              .rotation3DEffect(.degrees(45), axis: (x: 1, y: 0, z: 0))
+              .overlay(RoundedRectangle(cornerRadius: 6).stroke(HQ_GOLD.opacity(0.35), lineWidth: 1)
+                .frame(width: 52, height: 34)
+                .rotation3DEffect(.degrees(45), axis: (x: 1, y: 0, z: 0)))
+            Text(String(m.name.prefix(1)))
+              .font(.system(size: 15 * HQ_FS(), weight: .bold)).foregroundColor(HQ_GOLD)
+              .offset(y: -6)
+          }.frame(height: 40)
+          Text(m.name).font(.system(size: 11 * HQ_FS(), weight: .semibold))
+            .foregroundColor(HQ_TEXT).lineLimit(1)
+          if let q = m.quota_remaining {
+            Text("\(Int(q.rounded()))%")
+              .font(.system(size: 10 * HQ_FS()))
+              .foregroundColor(q < 20 ? .red : HQ_TEXT.opacity(0.65))
+            ProgressView(value: min(max(q, 0), 100), total: 100)
+              .tint(q < 20 ? .red : HQ_GOLD).scaleEffect(y: 0.6)
+          } else {
+            Text("额度未知").font(.system(size: 10 * HQ_FS())).foregroundColor(HQ_TEXT.opacity(0.45))
+          }
+        }
+        .padding(8).background(HQ_CARD.opacity(0.55)).cornerRadius(12)
+      }
+    }
+    if members.isEmpty {
+      hqSmall("工位数据拉取中（team.json），弱网显示缓存", 0.55)
+    } else if compact && members.count > 12 {
+      hqSmall("共 \(members.count) 个工位，点「进入办公室」看全部", 0.55)
+    }
+  }
+}
+struct HQOfficePage: View {
+  @ObservedObject var store: HQAlignStore
+  @Environment(\.dismiss) var dismiss
+  @State private var manifest: HQOfficeManifest?
+  @State private var manifestLoaded = false
+  var body: some View {
+    NavigationView {
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 18) {
+          hqTitle("3D 办公室 · 工位额度")
+          HQOfficeDesks(members: store.team?.members ?? [])
+          hqTitle("派活看板")
+          if let tasks = store.team?.tasks, !tasks.isEmpty {
+            ForEach(tasks) { t in
+              VStack(alignment: .leading, spacing: 4) {
+                Text(t.title).font(.system(size: 14 * HQ_FS(), weight: .semibold)).foregroundColor(HQ_TEXT)
+                hqSmall([t.owner, t.status, t.updated_at].compactMap { $0 }.joined(separator: " · "), 0.55)
+              }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(HQ_CARD).cornerRadius(12)
+            }
+          } else { hqSmall("暂无派活（team.json tasks）", 0.55) }
+          hqTitle("免费台账")
+          officeRows(manifest?.ledger, empty: manifestLoaded ? "远程清单未上线（dm.vi.gs/office/manifest.json），上线后自动显示，免发版" : "拉取远程清单中…")
+          hqTitle("定时任务")
+          officeRows(manifest?.crons, empty: manifestLoaded ? "远程清单未上线，上线后自动显示，免发版" : "拉取远程清单中…")
+          if let note = manifest?.note { hqSmall(note, 0.55) }
+          HQGroupPhotoHeroSection(memberCount: store.team?.members.count ?? 0)
+        }.padding(16)
+      }
+      .background(HQ_BG2.ignoresSafeArea())
+      .navigationTitle("办公室空间")
+      .toolbar { ToolbarItem(placement: .navigationBarTrailing) {
+        Button("关闭") { dismiss() }.foregroundColor(HQ_GOLD) } }
+    }
+    .task { manifest = await HQOfficeManifest.load(); manifestLoaded = true }
+  }
+  @ViewBuilder func officeRows(_ rows: [HQOfficeManifest.Row]?, empty: String) -> some View {
+    if let rows, !rows.isEmpty {
+      ForEach(rows) { r in
+        VStack(alignment: .leading, spacing: 4) {
+          Text(r.title).font(.system(size: 14 * HQ_FS(), weight: .semibold)).foregroundColor(HQ_TEXT)
+          if let d = r.detail { hqSmall(d, 0.6) }
+          if let s = r.status { hqSmall(s, 0.5) }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+          .background(HQ_CARD).cornerRadius(12)
+      }
+    } else { hqSmall(empty, 0.55) }
+  }
+}

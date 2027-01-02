@@ -1050,6 +1050,8 @@ struct HQHome: View {
         HQBuildingView(store: align, tab: $tab)
         // 27 姐妹大合照两版横屏显眼位（点看大图，原图到位自动替换占位）
         HQGroupPhotoHeroSection(memberCount: align.team?.members.count ?? 0)
+        // 办公室空间原生模块（工位额度/派活看板/台账/定时/合照，远程清单更新）
+        HQOfficeSection(store: align)
         // 姐妹互联 4 张合照（点看大图，与成员页同组件同源）
         HQGroupPhotosSection(memberCount: align.team?.members.count ?? 0)
         TextField("搜索产品/空间/仓", text: $query)
