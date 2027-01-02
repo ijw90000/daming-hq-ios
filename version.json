@@ -9,23 +9,23 @@
   "version": "1.8.1",
   "versionCode": 19
  },
- "build": 220,
+ "build": 221,
  "ios": {
-  "build": 220,
+  "build": 221,
   "downloadPage": "https://dm.vi.gs/#ios",
   "file": "DamingHQ-unsigned.ipa",
   "ipaUrl": "https://raw.githubusercontent.com/ijw90000/daming-hq-ios/main/dist/DamingHQ-unsigned.ipa",
-  "prevVersion": "1.11.2",
+  "prevVersion": "1.11.3",
   "publishedAt": "2027-01-02",
-  "sha256": "dcd7d6bcaa76e0eae831068101d3e7bb6d47109025da7d91827e1d2c35193091",
-  "sizeBytes": 20776403,
-  "version": "1.11.3"
+  "sha256": "9a4620912fab202576e365397a1004e2c0fc7a1e27afbbff92380bad2930161b",
+  "sizeBytes": 20780129,
+  "version": "1.11.4"
  },
  "ipaUrl": "https://raw.githubusercontent.com/ijw90000/daming-hq-ios/main/dist/DamingHQ-unsigned.ipa",
- "notes": "智仓11.98：出库/药品领用/工具借出按规格×货架拆行多选（如Φ16总37=6#货架12+9#货架25），每行带规格、货架、该货架库存分别填量，超该货架库存整单拦下，单货架保持简单，入库不变，与安卓同一台账字段。总部权限拉满：相机/相册/相册写入/麦克风/语音识别/FaceID/定位（使用时+始终）/蓝牙/通讯录/日历/提醒/运动/本地网络/文件共享全声明并写清用途，首次用到再弹授权，启动不全弹（降雨通知改用到再申请）。待真机验。",
- "prevVersion": "1.11.2",
+ "notes": "智仓11.98自动同步轮询：智仓页在前台时每60秒自动双向合并同步（App开着不动也能拉到另一端新台账，免手动点同步），退后台即停、回前台重新计时，未登录或同步中跳过本轮，失败静默不弹窗；与安卓11.98 WmsSync 60秒轮询同口径。含v1.11.3智仓规格×货架拆行出库与总部权限拉满。待真机验。",
+ "prevVersion": "1.11.3",
  "publishedAt": "2027-01-02",
  "schema": "daming-hq-version/2",
- "version": "1.11.3",
+ "version": "1.11.4",
  "versionPolicy": "双轨独立版本号（安卓与 iOS 不互相对齐数字）；版本号以成功构建并实际发布的文件为准，构建失败或未发布的版本不写进本文件与发布页；页面标注与文件大小/SHA-256 不一致时以文件校验为准并立即更正标注。顶层 version/build/notes/ipaUrl/prevVersion/prevIpaUrl/publishedAt 为旧 iOS 字段，保留兼容旧版查更新，新增 android/ios 两节为双轨明细。"
 }
