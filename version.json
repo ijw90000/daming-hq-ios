@@ -9,23 +9,23 @@
     "version": "1.8.1",
     "versionCode": 19
   },
-  "build": 217,
+  "build": 218,
   "ios": {
-    "build": 217,
+    "build": 218,
     "downloadPage": "https://dm.vi.gs/#ios",
     "file": "DamingHQ-unsigned.ipa",
     "ipaUrl": "https://raw.githubusercontent.com/ijw90000/daming-hq-ios/main/dist/DamingHQ-unsigned.ipa",
-    "prevVersion": "1.10.6",
+    "prevVersion": "1.11.0",
     "publishedAt": "2027-01-02",
-    "sha256": "9c47350ac14769aa1b52b86025b5d287866e98be44db7177ec7c3f1e45c43a06",
-    "sizeBytes": 20664907,
-    "version": "1.11.0"
+    "sha256": "4a7a2a6ec0eeb58c566e36810c70824dc821ff56b47e67617bb443431658a989",
+    "sizeBytes": 20661720,
+    "version": "1.11.1"
   },
   "ipaUrl": "https://raw.githubusercontent.com/ijw90000/daming-hq-ios/main/dist/DamingHQ-unsigned.ipa",
-  "notes": "完美版：全员差异汇总对齐安卓只许超越+安全定版（零硬编码口令改自设迁移、明文导出收紧默认加密、密匣旧TOTP明文清除、令牌Keychain、白名单外域确认）；邮箱回复转发抄送草稿文件夹分页附件、智仓回收站恢复扫码统一入口、油管家PIN编辑删除低油通知、切号遥控手面板登录自检、NAS探活、额度毒缓存校验、快译NumberGuard、小账本家康小组件工资对比异常摘要、影音状态监听位置恢复。待真机验。",
-  "prevVersion": "1.10.6",
+  "notes": "未满3项合并：沅芷导出7条全修（扩展名补全约150/下载进度条可取消/头像hash强哈希/大小自适应格式/picker单例隔离/临时文件中央清理/复制上限闸门）+外域确认扩展名路由长按复制油管家PDF重做SMTP直发查更新统一；三大文件拆分（ZCViews 6617→5份/HQXiaoZhangBen 5376→4份/HQMailAlign 4965→4份，声明比对一致）；遥控手type_text线上部署实测+坐标口径明示；27姐妹合照两版横屏显眼位远程清单拉图免发版；办公室空间原生模块（3D工位额度/派活看板/免费台账定时远程清单/合照区）。待真机验。",
+  "prevVersion": "1.11.0",
   "publishedAt": "2027-01-02",
   "schema": "daming-hq-version/2",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "versionPolicy": "双轨独立版本号（安卓与 iOS 不互相对齐数字）；版本号以成功构建并实际发布的文件为准，构建失败或未发布的版本不写进本文件与发布页；页面标注与文件大小/SHA-256 不一致时以文件校验为准并立即更正标注。顶层 version/build/notes/ipaUrl/prevVersion/prevIpaUrl/publishedAt 为旧 iOS 字段，保留兼容旧版查更新，新增 android/ios 两节为双轨明细。"
 }
